@@ -298,6 +298,72 @@ function dustSpriteTex() {
   return new THREE.CanvasTexture(c);
 }
 
+function counterTagTexture(count) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 96;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  // vintage rounded ivory pill with subtle brass border
+  const r = 34;
+  ctx.beginPath();
+  ctx.moveTo(10 + r, 10); ctx.lineTo(246 - r, 10);
+  ctx.quadraticCurveTo(246, 10, 246, 10 + r); ctx.lineTo(246, 86 - r);
+  ctx.quadraticCurveTo(246, 86, 246 - r, 86); ctx.lineTo(10 + r, 86);
+  ctx.quadraticCurveTo(10, 86, 10, 86 - r); ctx.lineTo(10, 10 + r);
+  ctx.quadraticCurveTo(10, 10, 10 + r, 10);
+  ctx.closePath();
+  ctx.fillStyle = '#efe5cf';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#b59155';
+  ctx.stroke();
+  ctx.fillStyle = '#2d2117';
+  ctx.font = '700 40px "Courier Prime", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`(${count})`, 128, 50);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function shelfLabelTexture(year, count = 0) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 76;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#b89456';
+  ctx.fillRect(0, 0, 256, 76);
+  ctx.fillStyle = '#231910';
+  ctx.fillRect(6, 6, 244, 64);
+  ctx.strokeStyle = '#d3b277';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 10, 236, 56);
+  ctx.fillStyle = '#f2dfb3';
+  ctx.font = '700 32px "Courier Prime", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(count > 0 ? `${year} · ${count}` : `${year}`, 128, 40);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function paperBackTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#e7dac0';
+  ctx.fillRect(0, 0, 256, 256);
+  const r = rng(419);
+  for (let i = 0; i < 1800; i++) {
+    ctx.fillStyle = r() > 0.5 ? 'rgba(130,104,68,0.05)' : 'rgba(255,250,238,0.06)';
+    ctx.fillRect(r() * 256, r() * 256, 1 + r() * 3, 1);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 function studioEnv(renderer, m) {
   const sc = new THREE.Scene();
   const dome = new THREE.Mesh(new THREE.SphereGeometry(80, 48, 24), new THREE.ShaderMaterial({
@@ -342,6 +408,10 @@ export class Stage {
     this.drift = new THREE.Vector2();
     this.driftTarget = new THREE.Vector2();
     this.dirty = true;
+    this.deskPickables = [];
+    this._foldAnim = null;
+    this._filedSlips = [];
+    this._paperBackTex = paperBackTexture();
 
     this._desk();
     this._props();
@@ -394,9 +464,67 @@ export class Stage {
     const brassFillet = new THREE.Mesh(new THREE.BoxGeometry(37, 23, 0.22), new THREE.MeshStandardMaterial({ color: '#b59257', metalness: 0.9, roughness: 0.38 }));
     brassFillet.position.z = -0.05;
     frameGroup.add(frameBack, brassFillet, mapPlane);
-    frameGroup.position.set(22, 23.0, -45.7);
+    frameGroup.position.set(25, 20.8, -45.7);
+    frameGroup.scale.setScalar(0.86);
     frameGroup.rotation.z = -0.01;
     this.scene.add(frameGroup);
+
+    // ---------- Back-Wall Yearly Filing Shelf (inspired by archival cubbies) ----------
+    this.yearShelf = new THREE.Group();
+    const shelfWood = new THREE.MeshStandardMaterial({ color: '#332216', roughness: 0.62, metalness: 0.04 });
+    const shelfBack = new THREE.MeshStandardMaterial({ color: '#1b120c', roughness: 0.92 });
+    const shelfBrass = new THREE.MeshStandardMaterial({ color: '#b89456', metalness: 0.92, roughness: 0.36 });
+    const shW = 34, shH = 12.2, shD = 4.6;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(shW, shH, 0.5), shelfBack);
+    back.position.z = -shD / 2;
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(shW + 1.2, 0.9, shD + 0.6), shelfWood);
+    topBar.position.set(0, shH / 2 + 0.3, 0.2); topBar.castShadow = topBar.receiveShadow = true;
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(shW + 1.2, 1.4, shD + 0.8), shelfWood);
+    botBar.position.set(0, -shH / 2 - 0.5, 0.3); botBar.castShadow = botBar.receiveShadow = true;
+    this.yearShelf.add(back, topBar, botBar);
+    const curYear = new Date().getFullYear();
+    const baseYears = [curYear - 2, curYear - 1, curYear, curYear + 1];
+    this._shelfSlots = [];
+    const slotW = shW / 4;
+    for (let i = 0; i <= 4; i++) {
+      const div = new THREE.Mesh(new THREE.BoxGeometry(0.65, shH, shD), shelfWood);
+      div.position.set(-shW / 2 + i * slotW, 0, 0);
+      this.yearShelf.add(div);
+    }
+    baseYears.forEach((yr, i) => {
+      const cx = -shW / 2 + (i + 0.5) * slotW;
+      const lblMat = new THREE.MeshStandardMaterial({ map: shelfLabelTexture(String(yr), 0), roughness: 0.42, metalness: 0.35 });
+      const lbl = new THREE.Mesh(new THREE.PlaneGeometry(slotW - 1.2, 1.75), lblMat);
+      lbl.position.set(cx, -shH / 2 - 0.48, shD / 2 + 0.72);
+      this.yearShelf.add(lbl);
+      // upright archival binders representing saved entries in this year
+      const binderGroup = new THREE.Group();
+      binderGroup.position.set(cx, -shH / 2 + 0.3, 0.1);
+      const colors = ['#a88958', '#6b3329', '#2b4a3a', '#4a525f'];
+      for (let b = 0; b < 5; b++) {
+        const sp = new THREE.Mesh(new RoundedBoxGeometry(1.15, 7.8 + (b % 2) * 1.0, 3.3, 2, 0.12),
+          new THREE.MeshStandardMaterial({ color: colors[(i + b) % colors.length], roughness: 0.85 }));
+        sp.position.set(-2.5 + b * 1.25, 4.0 + (b % 2) * 0.5, 0);
+        sp.rotation.z = (b === 4 ? -0.09 : (b % 2 ? 0.02 : -0.015));
+        sp.visible = false;
+        sp.castShadow = true;
+        binderGroup.add(sp);
+      }
+      this.yearShelf.add(binderGroup);
+      // invisible hitbox covering the cubby for clicking straight to Yearly Shelf
+      const hit = new THREE.Mesh(new THREE.PlaneGeometry(slotW - 0.4, shH + 1.8), new THREE.MeshBasicMaterial({ visible: false }));
+      hit.position.set(cx, -0.3, shD / 2 + 0.85);
+      hit.userData = { part: 'archive', tab: 'years', year: String(yr) };
+      this.yearShelf.add(hit);
+      this.deskPickables.push(hit);
+      this._shelfSlots.push({ year: String(yr), lblMat, binderGroup, hit });
+    });
+    // subtle brass plaque along the top rim
+    const topTrim = new THREE.Mesh(new THREE.BoxGeometry(shW + 1.4, 0.18, 0.18), shelfBrass);
+    topTrim.position.set(0, shH / 2 + 0.72, shD / 2 + 0.48);
+    this.yearShelf.add(topTrim);
+    this.yearShelf.position.set(-23, 21.0, -45.2);
+    this.scene.add(this.yearShelf);
 
     // stitched leather desk blotter with brass corner guards
     const lt = leatherTextures();
@@ -564,6 +692,25 @@ export class Stage {
     dossierGroup.add(folderBack, tab, cover, clip);
     dossierGroup.position.set(39, 0, 2);
     dossierGroup.rotation.y = -0.28;
+    // clickable hitbox covering the dossier pile to open Archive & Records (Days)
+    const dossierHit = new THREE.Mesh(new THREE.BoxGeometry(22.5, 2.2, 28.5), new THREE.MeshBasicMaterial({ visible: false }));
+    dossierHit.position.y = 1.0;
+    dossierHit.userData = { part: 'archive', tab: 'days' };
+    dossierGroup.add(dossierHit);
+    this.deskPickables.push(dossierHit);
+    // stack of folded white/cream record slips perched neatly on the front half of the dossier
+    this.filedPile = new THREE.Group();
+    this.filedPile.position.set(-0.6, 0.88, 4.4);
+    dossierGroup.add(this.filedPile);
+    // crisp ivory/brass pill counter badge like the reel's (4) label
+    this._filedBadgeMat = new THREE.MeshBasicMaterial({ map: counterTagTexture(0), transparent: true, depthWrite: false });
+    this.filedBadge = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.1), this._filedBadgeMat);
+    this.filedBadge.rotation.x = -Math.PI * 0.42;
+    this.filedBadge.position.set(-1.2, 1.35, 11.8);
+    this.filedBadge.userData = { part: 'archive', tab: 'days' };
+    this.deskPickables.push(this.filedBadge);
+    dossierGroup.add(this.filedBadge);
+    this.dossierGroup = dossierGroup;
     this.scene.add(dossierGroup);
 
     // ---------- Warm Stoneware Coffee Mug on Cork Coaster (back-right) ----------
@@ -680,9 +827,9 @@ export class Stage {
     this.lampLight.position.set(-30, 17, -12);
     s.add(this.lampLight);
 
-    // subtle warm bounce illuminating the paneled study wall and framed vintage map
-    this.wallLight = new THREE.PointLight('#d8a872', 14, 95, 1.35);
-    this.wallLight.position.set(16, 26, -32);
+    // subtle warm bounce illuminating the Yearly Filing Shelf and framed vintage map
+    this.wallLight = new THREE.PointLight('#d8a872', 18, 130, 1.25);
+    this.wallLight.position.set(0, 29, -27);
     s.add(this.wallLight);
 
     this.fill = new THREE.DirectionalLight('#9ab', 0.28);
@@ -714,7 +861,7 @@ export class Stage {
     this.lampLight.color.set(m.lampLight.c);
     this.lampLight.intensity = m.lampLight.i;
     this.lampLight.distance = m.lampLight.d;
-    if (this.wallLight) this.wallLight.intensity = id === 'midnight' ? 7 : id === 'morning' ? 22 : 15;
+    if (this.wallLight) this.wallLight.intensity = id === 'midnight' ? 10 : id === 'morning' ? 26 : 19;
     if (this.shadeMat) this.shadeMat.emissiveIntensity = m.shadeGlow;
     if (this.bulbMat) this.bulbMat.emissiveIntensity = m.bulbGlow;
     if (this.dustMat) this.dustMat.opacity = m.dustOpacity;
@@ -725,6 +872,247 @@ export class Stage {
     this.view = VIEWS.some(v => v.id === id) ? id : 'type';
     this.zoom = this.view === 'desk' ? 0.57 : this.view === 'paper' ? 1.72 : 1.0;
     this.dirty = true;
+  }
+
+  pickDesk(raycaster) {
+    const hits = raycaster.intersectObjects(this.deskPickables, false);
+    if (!hits.length) return null;
+    const d = hits[0].object.userData;
+    return d && d.part ? { ...d } : null;
+  }
+
+  // Update the physical (N) desk badge, folded paper stack height, and back-wall Yearly Shelf binders
+  updateArchiveVisuals({ totalCount = 0, yearCounts = {}, topCanvas = null } = {}) {
+    if (this._filedBadgeMat) {
+      if (this._filedBadgeMat.map) this._filedBadgeMat.map.dispose();
+      this._filedBadgeMat.map = counterTagTexture(totalCount);
+      this._filedBadgeMat.needsUpdate = true;
+    }
+    if (this._shelfSlots) {
+      for (const slot of this._shelfSlots) {
+        const cnt = yearCounts[slot.year] || 0;
+        if (slot.lblMat.map) slot.lblMat.map.dispose();
+        slot.lblMat.map = shelfLabelTexture(slot.year, cnt);
+        slot.lblMat.needsUpdate = true;
+        const visibleBinders = cnt === 0 ? 0 : Math.min(5, Math.max(1, Math.ceil(cnt / 2)));
+        slot.binderGroup.children.forEach((m, idx) => { m.visible = idx < visibleBinders; });
+      }
+    }
+    if (this.filedPile) {
+      // ensure visual stack count reflects total saved sheets (capped cleanly at 10 physical slips)
+      const want = Math.min(10, Math.max(0, totalCount));
+      while (this._filedSlips.length > want) {
+        const m = this._filedSlips.pop();
+        this.filedPile.remove(m);
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); }
+      }
+      while (this._filedSlips.length < want) {
+        this._addDeskSlip(this._filedSlips.length === want - 1 ? topCanvas : null);
+      }
+      if (topCanvas && this._filedSlips.length) {
+        this._paintSlipTop(this._filedSlips[this._filedSlips.length - 1], topCanvas);
+      }
+    }
+    this.dirty = true;
+  }
+
+  _paintSlipTop(mesh, sourceCanvas) {
+    const tex = new THREE.CanvasTexture(sourceCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    // show top half of sheet (DEPARTMENT OF RECORDS + SECRET stamp + title/opening lines)
+    const uv = mesh.geometry.attributes.uv;
+    if (uv) {
+      uv.setXY(0, 0, 0.0);
+      uv.setXY(1, 1, 0.0);
+      uv.setXY(2, 0, 0.5);
+      uv.setXY(3, 1, 0.5);
+      uv.needsUpdate = true;
+    }
+    if (mesh.material.map) mesh.material.map.dispose();
+    mesh.material.color.set('#ffffff');
+    mesh.material.map = tex;
+    mesh.material.needsUpdate = true;
+  }
+
+  _addDeskSlip(sourceCanvas = null) {
+    const idx = this._filedSlips.length;
+    const W = 15.2, H = 9.9;
+    const geo = new THREE.PlaneGeometry(W, H);
+    const mat = new THREE.MeshStandardMaterial({
+      color: sourceCanvas ? '#ffffff' : '#efe3cc',
+      roughness: 0.88,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.rotation.x = -Math.PI / 2;
+    m.rotation.z = ((idx * 1.7) % 1 - 0.5) * 0.14;
+    m.position.set(Math.sin(idx * 2.3) * 0.45, 0.12 + idx * 0.16, Math.cos(idx * 1.9) * 0.35);
+    m.castShadow = m.receiveShadow = true;
+    m.userData = { part: 'archive', tab: 'days' };
+    if (sourceCanvas) this._paintSlipTop(m, sourceCanvas);
+    this.filedPile.add(m);
+    this._filedSlips.push(m);
+  }
+
+  // Reel-inspired 3D fold & file animation:
+  // 1) Sheet stands upright out of the platen
+  // 2) Bottom half folds cleanly behind the top half across a horizontal crease
+  // 3) Folded dossier glides onto the right-hand manila records pile & stays there
+  foldAndFile(sourceCanvas, { now, startPos = null, onFoldStart, onLand, onDone } = {}) {
+    if (this._foldAnim) {
+      this._cleanupFold();
+    }
+    const W = 21.59, HALF_H = 13.97;
+    const tex = new THREE.CanvasTexture(sourceCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+
+    const makeHalfGeo = (vTop, vBot) => {
+      const g = new THREE.PlaneGeometry(W, HALF_H);
+      const uv = g.attributes.uv;
+      uv.setXY(0, 0, vTop);
+      uv.setXY(1, 1, vTop);
+      uv.setXY(2, 0, vBot);
+      uv.setXY(3, 1, vBot);
+      uv.needsUpdate = true;
+      return g;
+    };
+
+    const frontMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0, side: THREE.FrontSide });
+    const backMat = new THREE.MeshStandardMaterial({ map: this._paperBackTex, roughness: 0.94, metalness: 0, side: THREE.FrontSide });
+
+    const root = new THREE.Group();
+    // stationary upper half (keeps DEPARTMENT OF RECORDS + SECRET stamp facing the camera!)
+    const topFront = new THREE.Mesh(makeHalfGeo(0, 0.5), frontMat);
+    topFront.position.set(0, HALF_H / 2, 0.02);
+    topFront.castShadow = true;
+    const topBack = new THREE.Mesh(makeHalfGeo(0, 0.5), backMat);
+    topBack.position.set(0, HALF_H / 2, -0.02);
+    topBack.rotation.y = Math.PI;
+    // subtle horizontal crease shadow along the fold hinge
+    const crease = new THREE.Mesh(new THREE.PlaneGeometry(W, 0.5),
+      new THREE.MeshBasicMaterial({ color: '#3f2d1b', transparent: true, opacity: 0.0, depthWrite: false }));
+    crease.position.set(0, -0.03, 0.05);
+    root.add(topFront, topBack, crease);
+
+    // hinged lower half (rotates backward around X: 0 -> +PI*0.96)
+    const bottomPivot = new THREE.Group();
+    const botFront = new THREE.Mesh(makeHalfGeo(0.5, 1.0), frontMat);
+    botFront.position.set(0, -HALF_H / 2, 0.02);
+    botFront.castShadow = true;
+    const botBack = new THREE.Mesh(makeHalfGeo(0.5, 1.0), backMat);
+    botBack.position.set(0, -HALF_H / 2, -0.02);
+    botBack.rotation.y = Math.PI;
+    bottomPivot.add(botFront, botBack);
+    root.add(bottomPivot);
+
+    const sx = startPos ? startPos.x : 0;
+    const sy = startPos ? startPos.y : 20.5;
+    const sz = startPos ? startPos.z : -7.2;
+    root.position.set(sx, sy, sz);
+    root.rotation.set(-0.08, 0, 0);
+    this.scene.add(root);
+
+    // compute world target on top of the right-hand desk records pile
+    const stackH = Math.min(10, this._filedSlips.length) * 0.16 + 0.24;
+    const localTarget = new THREE.Vector3(0, stackH, 0);
+    this.filedPile.updateWorldMatrix(true, false);
+    const endPos = localTarget.applyMatrix4(this.filedPile.matrixWorld);
+
+    this._foldAnim = {
+      root, bottomPivot, crease, tex, frontMat, backMat,
+      t0: now ?? this.clock(),
+      sx, sy, sz,
+      endPos,
+      sourceCanvas,
+      foldFired: false,
+      landFired: false,
+      onFoldStart, onLand, onDone,
+    };
+    this.dirty = true;
+  }
+
+  _cleanupFold() {
+    const a = this._foldAnim;
+    if (!a) return;
+    this.scene.remove(a.root);
+    a.root.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+    });
+    if (a.crease && a.crease.material) a.crease.material.dispose();
+    a.frontMat.dispose();
+    a.backMat.dispose();
+    a.tex.dispose();
+    this._foldAnim = null;
+  }
+
+  _tickFold(now) {
+    const a = this._foldAnim;
+    if (!a) return false;
+    const e = Math.max(0, now - a.t0);
+    const easeIO = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const easeOut = t => 1 - Math.pow(1 - t, 3);
+
+    // Phase 1 (0..0.46s): lift sheet vertically clear of platen & hold facing camera
+    if (e < 0.46) {
+      const t = easeOut(clamp(e / 0.46, 0, 1));
+      a.root.position.set(a.sx, lerp(a.sy, 22.8, t), lerp(a.sz, -3.5, t));
+      a.root.rotation.set(lerp(-0.14, -0.02, t), 0, 0);
+      a.root.scale.setScalar(0.86);
+      a.bottomPivot.rotation.x = 0;
+      a.crease.material.opacity = 0;
+      return true;
+    }
+
+    // Phase 2 (0.46..1.14s): horizontal crease fold (bottom half tucks cleanly behind top half)
+    if (e < 1.14) {
+      if (!a.foldFired) { a.foldFired = true; a.onFoldStart && a.onFoldStart(); }
+      const raw = clamp((e - 0.46) / 0.68, 0, 1);
+      const t = easeIO(raw);
+      a.root.position.set(a.sx, 22.8 - Math.sin(raw * Math.PI) * 0.9, lerp(-3.5, -2.5, t));
+      a.root.rotation.set(lerp(-0.02, -0.08, t), lerp(0, -0.08, t), 0);
+      a.root.scale.setScalar(0.86);
+      // right-hand rule: +PI swings bottom (-Y) cleanly backward (-Z) behind top half
+      a.bottomPivot.rotation.x = t * Math.PI * 0.96;
+      a.crease.material.opacity = raw * 0.36;
+      return true;
+    }
+
+    // Phase 3 (1.14..1.86s): glide along smooth arc to the desk's manila records pile & lay flat
+    if (e < 1.86) {
+      const raw = clamp((e - 1.14) / 0.72, 0, 1);
+      const t = easeIO(raw);
+      const midX = (a.sx + a.endPos.x) * 0.5 + 3.0;
+      const midY = Math.max(22.0, a.endPos.y + 16.0);
+      const midZ = (a.sz + a.endPos.z) * 0.5 + 6.5;
+      const u = 1 - t;
+      a.root.position.set(
+        u * u * a.sx + 2 * u * t * midX + t * t * a.endPos.x,
+        u * u * 22.8 + 2 * u * t * midY + t * t * a.endPos.y,
+        u * u * -2.5 + 2 * u * t * midZ + t * t * a.endPos.z,
+      );
+      const scale = lerp(0.86, 0.70, t);
+      a.root.scale.setScalar(scale);
+      a.root.rotation.set(lerp(-0.08, -Math.PI / 2, t), lerp(-0.08, -0.28, t), 0);
+      a.bottomPivot.rotation.x = Math.PI * 0.96;
+      a.crease.material.opacity = lerp(0.36, 0.14, t);
+      return true;
+    }
+
+    // done: land cleanly onto the physical stack
+    const { onLand, onDone } = a;
+    this._cleanupFold();
+    onLand && onLand();
+    onDone && onDone();
+    this.dirty = true;
+    return false;
   }
 
   resize() {
@@ -743,7 +1131,9 @@ export class Stage {
     this.look = lerp(this.look, this.lookTarget, k);
     this._zoomNow = this._zoomNow == null ? this.zoom : lerp(this._zoomNow, this.zoom, 1 - Math.exp(-dt * 5.5));
     this.drift.lerp(this.driftTarget, 1 - Math.exp(-dt * 3));
-    const moving = Math.abs(this.look - this.lookTarget) > 0.01
+    const folding = this._tickFold(now);
+    const moving = folding
+      || Math.abs(this.look - this.lookTarget) > 0.01
       || Math.abs(this._zoomNow - this.zoom) > 0.002
       || this.drift.distanceTo(this.driftTarget) > 0.0005;
 

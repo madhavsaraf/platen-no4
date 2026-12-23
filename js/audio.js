@@ -1378,6 +1378,38 @@ export class TypewriterAudio {
     ns.start(t);
   }
 
+  paperFold() {
+    if (!this.ctx || !this._G || !this._G.machine) return;
+    const sr = this.ctx.sampleRate, t = this.ctx.currentTime;
+    // crisp paper-crease swish (two layered noise bursts)
+    const swish = (at, dur, freq, q, amp) => {
+      const len = Math.floor(sr * dur);
+      const buf = this.ctx.createBuffer(1, len, sr);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const u = i / len;
+        d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * u) * (0.6 + 0.4 * Math.random());
+      }
+      const ns = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      ns.buffer = buf; f.type = 'bandpass'; f.frequency.setValueAtTime(freq, at);
+      f.frequency.exponentialRampToValueAtTime(freq * 1.45, at + dur); f.Q.value = q;
+      g.gain.setValueAtTime(amp, at); g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+      ns.connect(f); f.connect(g); g.connect(this._G.machine);
+      ns.start(at);
+    };
+    swish(t + 0.04, 0.24, 1850, 1.35, 0.22);
+    swish(t + 0.28, 0.16, 2900, 1.8, 0.18); // crease pinch
+    // gentle desk pat when folded dossier lands on the stack
+    const land = t + 0.96;
+    const osc = this.ctx.createOscillator(), og = this.ctx.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(118, land);
+    osc.frequency.exponentialRampToValueAtTime(52, land + 0.08);
+    og.gain.setValueAtTime(0.24, land); og.gain.exponentialRampToValueAtTime(0.001, land + 0.1);
+    osc.connect(og); og.connect(this._G.machine);
+    osc.start(land); osc.stop(land + 0.11);
+    swish(land, 0.09, 920, 0.9, 0.16);
+  }
+
   // --- offline
   startRecording(clock) {
     const t0 = now();

@@ -24,6 +24,61 @@ export function autoTitle(page, fallback = '') {
   return first.length > 42 ? first.slice(0, 41).trimEnd() + '…' : first;
 }
 
+export function dayKey(ms) {
+  const d = new Date(ms || Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function yearKey(ms) {
+  return String(new Date(ms || Date.now()).getFullYear());
+}
+
+export function formatDayLabel(key, nowMs = Date.now()) {
+  const today = dayKey(nowMs);
+  const yest = dayKey(nowMs - 86400000);
+  const [y, m, d] = key.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const short = dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  if (key === today) return `Today · ${short}`;
+  if (key === yest) return `Yesterday · ${short}`;
+  const wk = dt.toLocaleDateString('en-GB', { weekday: 'short' });
+  return `${wk}, ${short}`;
+}
+
+export function groupPagesByYearAndDay(items, nowMs = Date.now()) {
+  const years = new Map();
+  for (const raw of items) {
+    const entry = raw && raw.p ? raw : { p: raw, i: 0 };
+    const p = entry.p;
+    const ts = p.created || p.updated || nowMs;
+    const yk = yearKey(ts);
+    const dk = dayKey(ts);
+    if (!years.has(yk)) years.set(yk, { year: yk, count: 0, words: 0, stamps: 0, daysMap: new Map() });
+    const yb = years.get(yk);
+    if (!yb.daysMap.has(dk)) yb.daysMap.set(dk, { day: dk, label: formatDayLabel(dk, nowMs), count: 0, words: 0, items: [] });
+    const db = yb.daysMap.get(dk);
+    const wc = wordCount(pageText(p));
+    db.items.push(entry);
+    db.count++;
+    db.words += wc;
+    yb.count++;
+    yb.words += wc;
+    if (p.stamp) yb.stamps++;
+  }
+  return [...years.values()]
+    .sort((a, b) => b.year.localeCompare(a.year))
+    .map(y => ({
+      year: y.year,
+      count: y.count,
+      words: y.words,
+      stamps: y.stamps,
+      days: [...y.daysMap.values()].sort((a, b) => b.day.localeCompare(a.day)),
+    }));
+}
+
 let idCounter = 0;
 export function newPage(paper = 'ivory', opts = {}) {
   const now = Date.now();

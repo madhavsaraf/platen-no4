@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Stage } from './scene.js';
 import { Machine, COLORS, PRINT } from './machine.js';
 import { PageSurface, RIBBONS, INKS, loadFonts } from './ink.js';
-import { Carriage, LAYOUT, newPage, pageText, wordCount, keyFor, fingerWeight, formatFileNo } from './page.js';
+import { Carriage, LAYOUT, newPage, pageText, wordCount, keyFor, fingerWeight, formatFileNo, yearKey } from './page.js';
 import { Store, serializeState, deserializeState } from './store.js';
 import { UI } from './ui.js';
 import { newSeed, clamp, rng } from './util.js';
@@ -94,6 +94,7 @@ class App {
     const film = new URLSearchParams(location.search).has('film');
     if (!this.s.welcomed && !film) this.ui.showWelcome();
     this.updateStatus();
+    this.syncArchiveVisuals(this._snapSurface());
     if (film) { const m = await import('./film.js'); await m.setup(this); }
     this._loop = this._loop.bind(this);
     requestAnimationFrame(this._loop);
@@ -275,7 +276,18 @@ class App {
     this.snd('setAmbience', s.ambience);
   }
 
-  save() { this.page.cursor = { col: this.car.col, row: this.car.row }; this.store.save(this.state); }
+  save() {
+    this.page.cursor = { col: this.car.col, row: this.car.row };
+    this._setSavedLabel('Saving…');
+    clearTimeout(this._savedUiTimer);
+    this._savedUiTimer = setTimeout(() => this._setSavedLabel('Saved'), 760);
+    this.store.save(this.state);
+  }
+
+  _setSavedLabel(txt) {
+    const el = document.getElementById('stSaved');
+    if (el) { el.textContent = txt; el.classList.toggle('saving', txt !== 'Saved'); }
+  }
 
   // ------------------------------------------------------------ ink
   ink() {
@@ -437,9 +449,92 @@ class App {
   }
 
   // ------------------------------------------------------------ sheets & archive
+  _snapSurface(width = 512) {
+    if (!this.surface || !this.surface.canvas) return null;
+    const src = this.surface.canvas;
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = Math.round(width * (src.height / src.width));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  syncArchiveVisuals(topCanvas = null) {
+    if (!this.stage || !this.stage.updateArchiveVisuals) return;
+    const yearCounts = {};
+    for (const p of this.state.pages) {
+      const y = yearKey(p.created || p.updated || Date.now());
+      yearCounts[y] = (yearCounts[y] || 0) + 1;
+    }
+    this.stage.updateArchiveVisuals({
+      totalCount: this.state.pages.length,
+      yearCounts,
+      topCanvas,
+    });
+  }
+
   newSheet(opts = {}) {
     if (!opts.force && !this.page.strikes.length && !opts.template) { this.hint('This sheet is still blank'); return; }
-    this.nextSheet({ reason: 'new', ...opts });
+    if (opts.fold === false) this.nextSheet({ reason: 'new', ...opts });
+    else this.fileSheet({ reason: 'new', ...opts });
+  }
+
+  // Reel-inspired filing ritual: save immediately, pull back to Desk view, eject & fold the sheet
+  // horizontally across the platen, glide it onto the manila dossier pile, bump the (N) badge &
+  // Yearly Shelf binder, and roll in a fresh sheet.
+  fileSheet({ reason = 'file', template, paper, tag, stamp, typeDate, restoreView = true } = {}) {
+    if (this.changingSheet || !this.stage || !this.machine) return;
+    this.changingSheet = true;
+    this.page.cursor = { col: this.car.col, row: this.car.row };
+    this.page.updated = Date.now();
+    this.store.saveNow(this.state);
+    this._setSavedLabel('Saved');
+
+    const prevView = this.s.view || 'type';
+    const filedNo = formatFileNo(this.page.fileNo || (this.state.current + 1));
+    const snap = this._snapSurface(512);
+    const tpl = template || this.s.template || 'blank';
+    const ppr = paper || this.s.paper;
+    if (template) this.s.template = template;
+    if (paper) this.s.paper = paper;
+
+    // pull back to full Desk view so the user watches the fold & glide onto the pile
+    this.stage.setView('desk');
+    this.snd('paperOut');
+    if (reason === 'full') this.toast('Sheet full — folding & filing into Records.');
+    else this.toast(`Folding & filing File No. ${filedNo}…`, 2400);
+
+    const startNext = () => {
+      const p = newPage(ppr, {
+        template: tpl,
+        stamp: stamp !== undefined ? stamp : (tpl === 'dossier' ? 'secret' : null),
+        tag: tag || (tpl === 'dossier' ? 'Dossier' : tpl === 'journal' ? 'Journal' : tpl === 'letter' ? 'Letter' : 'Thought'),
+        fileNo: this.state.nextFileNo++,
+        row: tpl === 'dossier' ? 8 : LAYOUT.TOP,
+      });
+      this.state.pages.push(p);
+      this.state.current = this.state.pages.length - 1;
+      this.syncArchiveVisuals(snap);
+      this._loadPage(true);
+      this.store.saveNow(this.state);
+      this.toast(`Filed #${filedNo} in Records · Fresh sheet ready`, 2600);
+      this.changingSheet = false;
+      if (restoreView && prevView !== 'desk') {
+        setTimeout(() => { if (!this.changingSheet) this.stage.setView(prevView); }, 650);
+      }
+      if (typeDate) setTimeout(() => this.stampDateHeader(), 1150);
+    };
+
+    // slide paper up out of the platen, then hand off seamlessly to the hinged 3D fold sheet
+    this.machine.ejectPaper(0.36, () => {
+      if (!snap || !this.stage.foldAndFile) { startNext(); return; }
+      this.stage.foldAndFile(snap, {
+        now: this.now(),
+        onFoldStart: () => this.snd('paperFold'),
+        onLand: () => this.syncArchiveVisuals(snap),
+        onDone: startNext,
+      });
+    });
   }
 
   nextSheet({ reason, template, paper, tag, stamp, typeDate } = {}) {
@@ -452,6 +547,7 @@ class App {
     const ppr = paper || this.s.paper;
     if (template) this.s.template = template;
     if (paper) this.s.paper = paper;
+    const snap = this._snapSurface(512);
     this.machine.ejectPaper(0.9, () => {
       const p = newPage(ppr, {
         template: tpl,
@@ -462,6 +558,7 @@ class App {
       });
       this.state.pages.push(p);
       this.state.current = this.state.pages.length - 1;
+      this.syncArchiveVisuals(snap);
       this._loadPage(true);
       this.changingSheet = false;
       if (typeDate) setTimeout(() => this.stampDateHeader(), 1150);
@@ -512,6 +609,7 @@ class App {
       });
       this.state.current = 0;
       this._loadPage(true);
+      this.syncArchiveVisuals();
       return;
     }
     const wasCurrent = i === this.state.current;
@@ -519,6 +617,7 @@ class App {
     if (this.state.current >= pages.length || (i < this.state.current)) this.state.current = Math.max(0, this.state.current - (i <= this.state.current ? 1 : 0));
     if (wasCurrent) this._loadPage(true);
     this.save();
+    this.syncArchiveVisuals();
     this.ui && this.ui.refreshPages();
   }
 
@@ -577,6 +676,7 @@ class App {
     if (parsed.settings) this.state.settings = { ...DEFAULTS, ...parsed.settings };
     this.applyAll();
     this._loadPage(true);
+    this.syncArchiveVisuals(this._snapSurface());
     this.store.saveNow(this.state);
     this.toast(`Restored ${parsed.pages.length} archived sheet${parsed.pages.length === 1 ? '' : 's'}`);
   }
@@ -867,8 +967,16 @@ class App {
       for (const id of ['shiftL', 'shiftR']) this.machine.releaseKey(id);
       this.machine.setShift(!!this.shiftLock);
     };
+    const flushSave = () => {
+      if (this.page && this.car) {
+        this.page.cursor = { col: this.car.col, row: this.car.row };
+        this.store.saveNow(this.state);
+        this._setSavedLabel('Saved');
+      }
+    };
     window.addEventListener('blur', releaseAll);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); flushSave(); } });
 
     // a clicked panel button should not keep focus (Space/Enter would press it again)
     document.addEventListener('pointerup', e => {
@@ -887,7 +995,7 @@ class App {
       ta.value = '';
     });
 
-    // pointer: pick keys, the sheet, knobs and the lever; wheel looks up the sheet
+    // pointer: pick keys, the sheet, knobs, lever, desk dossier pile and back-wall yearly shelf
     const cv = this.stage.renderer.domElement;
     const ray = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
@@ -895,10 +1003,12 @@ class App {
       const r = cv.getBoundingClientRect();
       ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(ndc, this.stage.camera);
-      return this.machine.pick(ray);
+      const mh = this.machine.pick(ray);
+      if (mh) return mh;
+      return this.stage.pickDesk ? this.stage.pickDesk(ray) : null;
     };
     // 3D keys strike on press (like the real thing) and spring back on release; everything else
-    // (sheet, lever, knob) acts on a tap. preventDefault keeps an open phone keyboard open.
+    // (sheet, lever, knob, dossier, shelf) acts on a tap. preventDefault keeps an open phone keyboard open.
     let downAt = null;
     const pressedBy = new Map();      // pointerId -> key id held down by that finger or mouse
     cv.addEventListener('pointerdown', e => {
@@ -928,6 +1038,11 @@ class App {
       if (hit.type === 'lever') this.carriageReturn();
       else if (hit.type === 'knob') this.nudge(0, 1, true);
       else if (hit.type === 'paper') this.moveTo(hit.col, hit.row);
+      else if (hit.part === 'archive') {
+        this.ui.archiveTab = hit.tab || 'days';
+        this.ui.archiveYear = hit.tab === 'years' ? (hit.year || null) : null;
+        this.ui.openDrawer('pages');
+      }
     });
     cv.addEventListener('pointercancel', e => { lift(e); downAt = null; });
     let lastMove = 0;

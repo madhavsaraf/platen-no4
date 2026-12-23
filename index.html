@@ -52,7 +52,10 @@
   <button class="tool" data-panel="writing" title="Writing: spacing, margins, corrections" aria-label="Writing settings">
     <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
   </button>
-  <button class="tool" data-panel="pages" title="Archive &amp; Records: search, stamp, file, backup" aria-label="Archive and Records">
+  <button class="tool" id="btnFile" title="File &amp; save sheet — folds onto the desk pile (Ctrl+Enter)" aria-label="File and save sheet">
+    <svg viewBox="0 0 24 24"><path d="M4 8.5L12 13l8-4.5M4 8.5V17a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 17V8.5M4 8.5L12 4l8 4.5"/></svg>
+  </button>
+  <button class="tool" data-panel="pages" title="Archive &amp; Records: day-wise folders, yearly shelf, search, backup" aria-label="Archive and Records">
     <svg viewBox="0 0 24 24"><path d="M3.5 6.5h6l2 2h9v11h-17z"/><path d="M8 13h8M8 16h5"/></svg>
   </button>
   <button class="tool" id="btnExport" title="Save as image (Ctrl+S)" aria-label="Save as image">
@@ -81,6 +84,7 @@
 <footer class="status" aria-live="polite">
   <span class="st-pos" id="stPos">File 0001 · p. 1 · line 1 · col 1</span>
   <span class="st-words" id="stWords">0 words</span>
+  <span class="st-saved" id="stSaved">Saved</span>
   <button class="ribbon-lever" id="ribbonLever" title="Ribbon colour (Ctrl+R)" aria-label="Switch ribbon colour" hidden><i></i><i></i></button>
   <span class="hint" id="hint"></span>
 </footer>

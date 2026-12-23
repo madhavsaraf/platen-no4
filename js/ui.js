@@ -3,7 +3,7 @@ import { COLORS, TRIMS, KEYCAPS, FINISHES } from './machine.js';
 import { PAPERS, RIBBONS, INKS, TYPEFACES, TEMPLATES, STAMPS, PageSurface, strikeRect } from './ink.js';
 import { separateInk, cropRect, cropData, exportName } from './export.js';
 import { MOODS, VIEWS } from './scene.js';
-import { LAYOUT, ENTRY_TAGS, formatFileNo, autoTitle, pageText, wordCount, pagesMarkdown } from './page.js';
+import { LAYOUT, ENTRY_TAGS, formatFileNo, autoTitle, pageText, wordCount, pagesMarkdown, groupPagesByYearAndDay, yearKey } from './page.js';
 
 // mirrors js/audio.js (kept here so the panels work even before the sound engine has loaded)
 const PROFILES = [{ id: 'portable', name: 'Portable' }, { id: 'desk', name: 'Desk machine' }];
@@ -40,6 +40,8 @@ export class UI {
     this.thumbCache = new Map();
     this.archiveQuery = '';
     this.archiveFilter = 'all';
+    this.archiveTab = 'days'; // 'days' | 'years' | 'all'
+    this.archiveYear = null;
     this._bind();
   }
 
@@ -50,6 +52,12 @@ export class UI {
       const p = b.dataset.panel;
       if (this.panel === p && this.drawerOpen()) this.closeDrawer(); else this.openDrawer(p);
     }));
+    const btnFile = document.getElementById('btnFile');
+    if (btnFile) btnFile.addEventListener('click', () => {
+      app.unlockAudio();
+      if (this.drawerOpen()) this.closeDrawer();
+      app.fileSheet({ reason: 'file' });
+    });
     document.getElementById('drawerClose').addEventListener('click', () => this.closeDrawer());
     document.getElementById('btnClose').addEventListener('click', () => {
       const next = app.s.view === 'paper' ? 'type' : 'paper';
@@ -322,8 +330,32 @@ export class UI {
       },
     });
 
+    // archive view tabs (Day-wise / Yearly shelf / Flat list)
+    const tabBar = h('div', { class: 'seg arch-tabs', role: 'tablist', 'aria-label': 'Archive view' });
+    const syncTabs = () => {
+      tabBar.replaceChildren();
+      [['days', 'Days'], ['years', 'Yearly shelf'], ['all', 'All']].forEach(([id, label]) => {
+        tabBar.append(h('button', {
+          role: 'tab',
+          'aria-selected': String(this.archiveTab === id),
+          class: this.archiveTab === id ? 'on' : '',
+          onclick: () => {
+            this.archiveTab = id;
+            if (id !== 'years') this.archiveYear = null;
+            syncTabs();
+            this.refreshPages(true);
+          },
+        }, label));
+      });
+    };
+    syncTabs();
+
     this.body.append(
       this._sec(['Active sheet', h('em', {}, `File No. ${formatFileNo(p.fileNo || 1)}`)],
+        h('button', {
+          class: 'btn primary', style: 'margin-bottom:6px;width:100%',
+          onclick: () => { this.closeDrawer(); app.fileSheet({ reason: 'file' }); },
+        }, 'Fold & file sheet onto desk pile'),
         titleInput,
         h('div', { class: 'row2', style: 'margin-top:6px;gap:8px;align-items:center' },
           tagSelect,
@@ -331,23 +363,23 @@ export class UI {
             class: 'btn' + (p.pinned ? ' primary' : ''), style: 'margin:0;text-align:center',
             onclick: () => { app.updatePageMeta(app.state.current, { pinned: !app.page.pinned }); this.openDrawer('pages'); },
           }, p.pinned ? '★ Pinned' : '☆ Pin entry')),
-        h('div', { class: 'row2', style: 'margin-top:4px' },
+      ),
+      this._sec(['Archive cabinet', h('em', { id: 'archCount' }, `${app.state.pages.length}`)],
+        tabBar, searchInput, filterBar, this.thumbs = h('div', { class: 'arch-list' })),
+      this._sec('Rubber stamp', stampWrap),
+      this._sec('Sheet actions & new entry',
+        h('div', { class: 'row2' },
           h('button', { class: 'btn', onclick: () => this.openReader(app.state.current) }, 'Read flat'),
           h('button', { class: 'btn', onclick: () => { this.closeDrawer(); app.stampDateHeader(); } }, 'Type date & time')),
         h('button', { class: 'btn', onclick: () => this.openExport() }, 'Save as image (PNG)'),
-      ),
-      this._sec('Rubber stamp', stampWrap),
-      this._sec('New entry',
+        h('div', { class: 'row2', style: 'margin-top:6px' },
+          h('button', { class: 'btn primary', onclick: () => { this.closeDrawer(); app.newSheet({ force: true, template: 'dossier', paper: 'aged', stamp: 'secret', tag: 'Dossier' }); } }, '+ Secret dossier'),
+          h('button', { class: 'btn', onclick: () => { this.closeDrawer(); app.newSheet({ force: true, template: 'journal', paper: 'ivory', stamp: null, tag: 'Journal', typeDate: true }); } }, '+ Daily journal')),
         h('div', { class: 'row2' },
-          h('button', { class: 'btn primary', onclick: () => app.newSheet({ force: true, template: 'dossier', paper: 'aged', stamp: 'secret', tag: 'Dossier' }) }, '+ Secret dossier'),
-          h('button', { class: 'btn', onclick: () => app.newSheet({ force: true, template: 'journal', paper: 'ivory', stamp: null, tag: 'Journal', typeDate: true }) }, '+ Daily journal')),
-        h('div', { class: 'row2' },
-          h('button', { class: 'btn', onclick: () => app.newSheet({ force: true, template: 'letter', paper: 'laid', stamp: null, tag: 'Letter' }) }, '+ Letter'),
-          h('button', { class: 'btn', onclick: () => app.newSheet({ force: true, template: 'blank', paper: app.s.paper, stamp: null, tag: 'Thought' }) }, '+ Blank sheet')),
+          h('button', { class: 'btn', onclick: () => { this.closeDrawer(); app.newSheet({ force: true, template: 'letter', paper: 'laid', stamp: null, tag: 'Letter' }); } }, '+ Letter'),
+          h('button', { class: 'btn', onclick: () => { this.closeDrawer(); app.newSheet({ force: true, template: 'blank', paper: app.s.paper, stamp: null, tag: 'Thought' }); } }, '+ Blank sheet')),
       ),
-      this._sec(['Archive cabinet', h('em', { id: 'archCount' }, `${app.state.pages.length}`)],
-        searchInput, filterBar, this.thumbs = h('div', { class: 'arch-list' })),
-      this._sec('Backup & export',
+      this._sec(['Storage & backup', h('em', { class: 'sync-badge' }, 'Local browser')],
         h('div', { class: 'row2' },
           h('button', { class: 'btn', onclick: () => this.downloadAllMarkdown(), title: 'Every page in one Markdown file' }, 'Save .md'),
           h('button', { class: 'btn', onclick: () => this.downloadAllText() }, 'Save .txt')),
@@ -358,7 +390,7 @@ export class UI {
         h('div', { class: 'row2' },
           h('button', { class: 'btn', onclick: () => this.copyAll() }, 'Copy all text'),
           h('button', { class: 'btn', onclick: () => this.printPages(app.state.pages.map((_, i) => i)) }, 'Print / PDF')),
-        h('p', { class: 'note' }, 'Everything stays privately in your browser (IndexedDB). Use Backup .json anytime for a portable copy of your entire archive.'),
+        h('p', { class: 'note' }, 'Saved automatically on every keystroke in this browser (IndexedDB), organised day-wise and by year on your desk & wall shelf. Use Backup .json anytime for a portable copy.'),
       ),
     );
     this.refreshPages(true);
@@ -369,22 +401,46 @@ export class UI {
       ['Enter', 'Carriage return and line feed'], ['Backspace', 'Back one space (lifts the letter with correction tape)'],
       ['Tab', 'Jump to the next tab stop'], ['Arrows', 'Move the carriage / roll the platen (half steps in Draw)'],
       ['Ctrl+D', 'Auto-type today’s date & time'], ['Ctrl+R', 'Switch ribbon colour (black / red)'],
-      ['Ctrl+Enter', 'File sheet & roll in a fresh one'], ['Ctrl+S', 'Save sheet, ink, or desk photo as PNG'],
+      ['Ctrl+Enter', 'Fold & file sheet onto the desk pile'], ['Ctrl+S', 'Save sheet, ink, or desk photo as PNG'],
       ['Alt+1 / 2 / 3', 'Camera view: Desk · Type · Paper'], ['Esc', 'Hide everything but the machine; stop auto typing'],
       ['Scroll', 'Look up the page'], ['Ctrl+scroll', 'Zoom'],
-      ['Click the sheet', 'Move the carriage there'], ['Click the lever', 'Carriage return'], ['Click a knob', 'Roll the platen one line'],
+      ['Click the sheet', 'Move the carriage there'], ['Click the dossier pile', 'Open Day-wise Records'],
+      ['Click the wall shelf', 'Open Yearly Shelf'], ['Click the lever / knob', 'Return / roll one line'],
     ];
     const t = h('table', { class: 'keys-help' }, ...rows.map(([k, v]) => h('tr', {}, h('td', {}, h('kbd', {}, k)), h('td', {}, v))));
     this.body.append(
       this._sec('Keys', t),
-      this._sec('Archive & dossiers', h('p', { class: 'note' }, 'Every sheet is automatically stored in your browser with a File No., category tag, optional rubber stamp (SECRET, CONFIDENTIAL, FILED, PERSONAL, DRAFT), and pre-printed stationery template. Search, pin, read flat, or export a full .json / .md backup anytime.')),
+      this._sec('Filing, day-wise & yearly shelf', h('p', { class: 'note' }, 'Click the envelope icon (or press Ctrl+Enter) to watch your sheet rise out of the platen, fold horizontally in half with a crease, and land onto the manila records pile on the right side of the desk. Every entry is automatically filed by date and grouped on the back-wall Yearly Shelf.')),
       this._sec('Draw mode', h('p', { class: 'note' }, 'Typewriter art the old way: arrows move half a space or half a line, Overstrike keeps the carriage still so you can stack letters into darker tones. Sketch & picture lets you draw shapes or drop in a photo; the machine then types it out by itself.')),
       this._sec('Guide', h('p', { class: 'note' }, 'Own a real typewriter? Guide turns any sheet into setup steps and line-by-line instructions.')),
       this._sec('About', h('p', { class: 'note' }, 'Platen No. 4 — built in Three.js with WWII crinkle lacquer, spinning brass ribbon spools, banker’s lamplight, pixel-level ribbon ink, and 100% synthesised Web Audio mechanics.')),
     );
   }
 
-  // ------------------------------------------------------------ archive cards + thumbnails
+  _archiveCard(p, i) {
+    const app = this.app;
+    const c = this._thumb(p);
+    const txt = pageText(p);
+    const words = wordCount(txt);
+    const title = autoTitle(p, `Untitled sheet ${formatFileNo(p.fileNo || (i + 1))}`);
+    const d = new Date(p.updated || p.created);
+    const timeStr = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    const dateStr = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    return h('div', { class: 'arch-card' + (i === app.state.current ? ' current' : ''), onclick: () => this.openReader(i), role: 'button', tabindex: '0' },
+      h('div', { class: 'arch-thumb' }, c),
+      h('div', { class: 'arch-meta' },
+        h('div', { class: 'arch-top' },
+          h('span', { class: 'arch-num' }, `#${formatFileNo(p.fileNo || (i + 1))}`),
+          p.stamp ? h('span', { class: 'arch-badge stamp' }, p.stamp.toUpperCase()) : null,
+          p.pinned ? h('span', { class: 'arch-pin', title: 'Pinned' }, '★') : null,
+        ),
+        h('div', { class: 'arch-title' }, title),
+        h('div', { class: 'arch-sub' }, `${i === app.state.current ? 'In machine · ' : ''}${this.archiveTab === 'days' ? timeStr : dateStr} · ${words}w${p.tag ? ' · ' + p.tag : ''}`),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------ archive cards + day/year shelf
   refreshPages(force = false) {
     if (!this.thumbs || this.panel !== 'pages' || (!force && !this.drawerOpen())) return;
     const app = this.app;
@@ -408,26 +464,66 @@ export class UI {
       this.thumbs.append(h('p', { class: 'note', style: 'text-align:center;padding:12px 0' }, 'No matching records found.'));
       return;
     }
+
+    if (this.archiveTab === 'years') {
+      const grouped = groupPagesByYearAndDay(items);
+      if (this.archiveYear) {
+        const yr = grouped.find(g => g.year === this.archiveYear);
+        this.thumbs.append(h('button', {
+          class: 'fchip arch-back',
+          onclick: () => { this.archiveYear = null; this.refreshPages(true); },
+        }, `← All years (${grouped.length})`));
+        if (!yr) {
+          this.thumbs.append(h('p', { class: 'note', style: 'text-align:center;padding:12px 0' }, `No entries filed in ${this.archiveYear} yet.`));
+          return;
+        }
+        this.thumbs.append(h('div', { class: 'year-head' }, h('strong', {}, yr.year), h('span', {}, `${yr.count} sheet${yr.count === 1 ? '' : 's'} · ${yr.words} words`)));
+        yr.days.forEach(day => {
+          const det = h('details', { class: 'day-folder', open: true },
+            h('summary', {}, h('span', { class: 'day-label' }, day.label), h('span', { class: 'day-cnt' }, `${day.count}`)),
+            h('div', { class: 'day-body' }, ...day.items.map(({ p, i }) => this._archiveCard(p, i))),
+          );
+          this.thumbs.append(det);
+        });
+        return;
+      }
+      // Yearly shelf spines grid
+      const shelf = h('div', { class: 'year-shelf' });
+      const curYr = yearKey(Date.now());
+      const seen = new Set(grouped.map(g => g.year));
+      const allYears = [...grouped];
+      if (!seen.has(curYr)) allYears.unshift({ year: curYr, count: 0, words: 0, stamps: 0, days: [] });
+      allYears.forEach((yr, idx) => {
+        const tones = ['#2b4a3a', '#6b3329', '#4a525f', '#7c5d37'];
+        shelf.append(h('button', {
+          class: 'year-binder',
+          style: `--binder:${tones[idx % tones.length]}`,
+          onclick: () => { this.archiveYear = yr.year; this.refreshPages(true); },
+        },
+        h('span', { class: 'yb-plate' }, yr.year),
+        h('span', { class: 'yb-meta' }, `${yr.count} sheet${yr.count === 1 ? '' : 's'} · ${yr.words}w${yr.stamps ? ' · ' + yr.stamps + ' stamped' : ''}`),
+        h('span', { class: 'yb-days' }, `${yr.days.length} day${yr.days.length === 1 ? '' : 's'} →`)));
+      });
+      this.thumbs.append(shelf);
+      return;
+    }
+
+    if (this.archiveTab === 'days') {
+      const grouped = groupPagesByYearAndDay(items);
+      grouped.forEach(yr => {
+        yr.days.forEach((day, idx) => {
+          const det = h('details', { class: 'day-folder', open: idx < 3 || !!q },
+            h('summary', {}, h('span', { class: 'day-label' }, day.label), h('span', { class: 'day-cnt' }, `${day.count}`)),
+            h('div', { class: 'day-body' }, ...day.items.map(({ p, i }) => this._archiveCard(p, i))),
+          );
+          this.thumbs.append(det);
+        });
+      });
+      return;
+    }
+
     items.forEach(({ p, i }) => {
-      const c = this._thumb(p);
-      const txt = pageText(p);
-      const words = wordCount(txt);
-      const title = autoTitle(p, `Untitled sheet ${formatFileNo(p.fileNo || (i + 1))}`);
-      const d = new Date(p.updated || p.created);
-      const dateStr = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      const card = h('div', { class: 'arch-card' + (i === app.state.current ? ' current' : ''), onclick: () => this.openReader(i), role: 'button', tabindex: '0' },
-        h('div', { class: 'arch-thumb' }, c),
-        h('div', { class: 'arch-meta' },
-          h('div', { class: 'arch-top' },
-            h('span', { class: 'arch-num' }, `#${formatFileNo(p.fileNo || (i + 1))}`),
-            p.stamp ? h('span', { class: 'arch-badge stamp' }, p.stamp.toUpperCase()) : null,
-            p.pinned ? h('span', { class: 'arch-pin', title: 'Pinned' }, '★') : null,
-          ),
-          h('div', { class: 'arch-title' }, title),
-          h('div', { class: 'arch-sub' }, `${i === app.state.current ? 'In machine · ' : ''}${dateStr} · ${words}w${p.tag ? ' · ' + p.tag : ''}`),
-        ),
-      );
-      this.thumbs.append(card);
+      this.thumbs.append(this._archiveCard(p, i));
     });
   }
 

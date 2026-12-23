@@ -193,3 +193,31 @@ test('journal metadata: formatFileNo, autoTitle, and Markdown headers', async ()
   const md = pageMarkdown(p, 3);
   assert.match(md, /^## Case Notes \(Page 3\)\n\n\*23 December 2026 · File No\. 0007 · Dossier · \[SECRET\]\*/);
 });
+
+test('day-wise and yearly shelf grouping', async () => {
+  const { dayKey, yearKey, formatDayLabel, groupPagesByYearAndDay } = await import('../js/page.js');
+  const now = new Date(2026, 11, 23, 15, 0).getTime();
+  const yest = new Date(2026, 11, 22, 10, 0).getTime();
+  const prev = new Date(2025, 4, 5, 9, 0).getTime();
+  assert.equal(dayKey(now), '2026-12-23');
+  assert.equal(yearKey(prev), '2025');
+  assert.match(formatDayLabel('2026-12-23', now), /^Today · 23 Dec 2026$/);
+  assert.match(formatDayLabel('2026-12-22', now), /^Yesterday · 22 Dec 2026$/);
+
+  const p1 = newPage('aged', { stamp: 'secret' }); p1.created = now;
+  typeLine(new Carriage({ row: 8 }), p1, 'New year resolution');
+  const p2 = newPage('ivory'); p2.created = yest;
+  typeLine(new Carriage({ row: 6 }), p2, 'Rainy afternoon thought');
+  const p3 = newPage('aged'); p3.created = prev;
+  typeLine(new Carriage({ row: 6 }), p3, 'Archive note');
+
+  const years = groupPagesByYearAndDay([{ p: p1, i: 0 }, { p: p2, i: 1 }, { p: p3, i: 2 }], now);
+  assert.equal(years.length, 2);
+  assert.equal(years[0].year, '2026');
+  assert.equal(years[0].count, 2);
+  assert.equal(years[0].stamps, 1);
+  assert.equal(years[0].days.length, 2);
+  assert.equal(years[0].days[0].day, '2026-12-23');
+  assert.equal(years[1].year, '2025');
+  assert.equal(years[1].count, 1);
+});

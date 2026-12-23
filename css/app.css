@@ -363,6 +363,47 @@ body.typing .brand:hover, body.typing .tools:hover, body.typing .status:hover, b
 .arch-title { font-size: 12.5px; font-weight: 700; color: var(--ui-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .arch-sub { font-size: 10.5px; color: var(--ui-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* Saved indicator pill */
+.st-saved { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px;
+  border: 1px solid rgba(168, 196, 165, .35); color: rgba(202, 224, 198, .88); transition: opacity .25s, color .25s, border-color .25s; }
+.st-saved.saving { border-color: rgba(214, 180, 120, .55); color: rgba(235, 206, 152, .95); }
+body.mood-morning .st-saved { border-color: rgba(47, 74, 58, .35); color: #2f4a3a; }
+
+/* Archive Days / Yearly shelf tabs & folders */
+.arch-tabs { margin-bottom: 8px; }
+.arch-tabs button.on { background: var(--ui-green); color: #f3ead6; border-color: var(--ui-green); }
+.sync-badge { font-style: normal; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; padding: 2px 6px;
+  border-radius: 999px; border: 1px solid rgba(140, 107, 60, .42); color: var(--ui-ink-2); background: rgba(255, 255, 255, .36); }
+
+.day-folder { border: 1px solid rgba(120, 90, 50, .24); border-radius: 7px; background: rgba(255, 251, 241, .34); overflow: hidden; }
+.day-folder + .day-folder { margin-top: 4px; }
+.day-folder summary { list-style: none; display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  padding: 7px 10px; font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--ui-ink);
+  background: rgba(182, 151, 99, .14); border-bottom: 1px solid transparent; user-select: none; }
+.day-folder summary::-webkit-details-marker { display: none; }
+.day-folder[open] summary { border-bottom-color: rgba(120, 90, 50, .2); }
+.day-label::before { content: '▸ '; opacity: .65; }
+.day-folder[open] .day-label::before { content: '▾ '; }
+.day-cnt { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(47, 74, 58, .14); color: var(--ui-green); }
+.day-body { padding: 7px; display: flex; flex-direction: column; gap: 7px; }
+
+.arch-back { align-self: flex-start; margin-bottom: 4px; }
+.year-head { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 2px 6px; border-bottom: 1px solid rgba(140, 107, 60, .3); margin-bottom: 4px; }
+.year-head strong { font-family: var(--ui-serif); font-size: 22px; color: var(--ui-ink); }
+.year-head span { font-size: 11px; color: var(--ui-ink-2); }
+
+.year-shelf { display: flex; flex-direction: column; gap: 8px; }
+.year-binder { display: grid; grid-template-columns: 72px 1fr auto; gap: 10px; align-items: center; text-align: left;
+  padding: 12px 12px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, .22);
+  background: linear-gradient(135deg, var(--binder, #2b4a3a), color-mix(in srgb, var(--binder, #2b4a3a) 80%, #000));
+  color: #f3ead6; cursor: pointer; box-shadow: 0 3px 8px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 236, 198, .2);
+  transition: transform .12s, box-shadow .15s; }
+.year-binder:hover { transform: translateX(-2px); box-shadow: 0 5px 12px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 236, 198, .35); }
+.yb-plate { font: 700 15px/1 var(--ui-type); letter-spacing: .08em; padding: 6px 8px; border-radius: 3px; text-align: center;
+  background: rgba(24, 17, 12, .55); border: 1.5px solid #d2b274; color: #f6e4b8; }
+.yb-meta { font-size: 11px; opacity: .9; }
+.yb-days { font-size: 10.5px; letter-spacing: .05em; color: #f0d79f; white-space: nowrap; }
+
 @media (max-width: 720px) {
   .brand-pills { gap: 5px; }
   .views button { padding: 4px 8px; font-size: 9.5px; }
