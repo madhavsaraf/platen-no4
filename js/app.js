@@ -3,14 +3,15 @@ import * as THREE from 'three';
 import { Stage } from './scene.js';
 import { Machine, COLORS, PRINT } from './machine.js';
 import { PageSurface, RIBBONS, INKS, loadFonts } from './ink.js';
-import { Carriage, LAYOUT, newPage, pageText, wordCount, keyFor, fingerWeight } from './page.js';
-import { Store } from './store.js';
+import { Carriage, LAYOUT, newPage, pageText, wordCount, keyFor, fingerWeight, formatFileNo } from './page.js';
+import { Store, serializeState, deserializeState } from './store.js';
 import { UI } from './ui.js';
 import { newSeed, clamp, rng } from './util.js';
 
 export const DEFAULTS = {
-  color: 'hunter', trim: null, keycaps: 'glass', paper: 'ivory', ribbon: 'black', red: false, wear: 0.12,
-  typeface: 'pica', mood: 'lamp',
+  color: 'hunter', trim: null, finish: 'crinkle', keycaps: 'glass', paper: 'aged', template: 'dossier',
+  ribbon: 'blackred', red: false, wear: 0.14,
+  typeface: 'pica', mood: 'lamp', view: 'type',
   volume: 0.85, profile: 'portable', bell: true, ambience: null, ambienceLevel: 0.5,
   spacing: 1, lineEnds: 'manual', correction: 'tape', marginL: LAYOUT.MARGIN_L, marginR: LAYOUT.MARGIN_R, closeup: false,
   mode: 'write', over: false, half: true, pressure: 1, speed: 1,
@@ -23,7 +24,7 @@ class App {
   constructor() {
     this.clock = () => performance.now() / 1000;
     this.store = new Store();
-    this.state = { settings: { ...DEFAULTS }, pages: [], current: 0 };
+    this.state = { settings: { ...DEFAULTS }, pages: [], current: 0, nextFileNo: 1 };
     this.lastKeyAt = 0;
     this.heldKeys = new Map();       // event.code -> key id (to release the 3D key)
     this.job = null;                 // auto-typing job
@@ -35,6 +36,10 @@ class App {
   get page() { return this.state.pages[this.state.current]; }
   now() { return this.clock(); }
 
+  _pageMeta(p = this.page) {
+    return { id: p.id, fileNo: p.fileNo || 1, created: p.created };
+  }
+
   // ------------------------------------------------------------ boot
   async boot() {
     const fontsReady = loadFonts().catch(() => {});
@@ -43,20 +48,37 @@ class App {
       this.state.settings = { ...DEFAULTS, ...saved.settings };
       this.state.pages = saved.pages.length ? saved.pages : [];
       this.state.current = clamp(saved.current | 0, 0, Math.max(0, this.state.pages.length - 1));
+      this.state.nextFileNo = saved.nextFileNo || (this.state.pages.length + 1);
     }
-    if (!this.state.pages.length) this.state.pages.push(newPage(this.s.paper));
-    if (![1, 2].includes(this.s.speed)) this.s.speed = 1;      // the old 3x / 10x speeds are gone
+    if (!this.state.pages.length) {
+      const firstRow = this.s.template === 'dossier' ? 8 : LAYOUT.TOP;
+      const p = newPage(this.s.paper, {
+        template: this.s.template,
+        stamp: this.s.template === 'dossier' ? 'secret' : null,
+        tag: this.s.template === 'dossier' ? 'Dossier' : 'Journal',
+        fileNo: this.state.nextFileNo++,
+        row: firstRow,
+      });
+      this.state.pages.push(p);
+    }
+    if (![1, 2].includes(this.s.speed)) this.s.speed = 1;
     await fontsReady;
 
     this.stage = new Stage(document.getElementById('stage'), { clock: () => this.now() });
     this.machine = new Machine();
     this.stage.scene.add(this.machine.group);
-    this.surface = new PageSurface({ paper: this.page.paper, scale: 1 });
+    this.surface = new PageSurface({
+      paper: this.page.paper,
+      scale: 1,
+      template: this.page.template || 'blank',
+      stamp: this.page.stamp || null,
+      meta: this._pageMeta(this.page),
+    });
     this.surface.render(this.page.strikes, this.page.ghosts);
     this._makeTextures();
 
     this.car = new Carriage({
-      col: this.page.cursor?.col ?? this.s.marginL, row: this.page.cursor?.row ?? LAYOUT.TOP,
+      col: this.page.cursor?.col ?? this.s.marginL, row: this.page.cursor?.row ?? (this.page.template === 'dossier' ? 8 : LAYOUT.TOP),
       marginL: this.s.marginL, marginR: this.s.marginR, spacing: this.s.spacing, lineEnds: this.s.lineEnds,
     });
     this.machine.setColumn(this.car.col, 0);
@@ -175,7 +197,7 @@ class App {
   }
 
   applyAll() {
-    for (const k of ['color', 'trim', 'keycaps', 'ribbon', 'mood', 'closeup', 'mode', 'spacing', 'lineEnds', 'margins']) this.apply(k);
+    for (const k of ['color', 'trim', 'finish', 'keycaps', 'ribbon', 'mood', 'view', 'mode', 'spacing', 'lineEnds', 'margins']) this.apply(k);
     this.applySound();
   }
 
@@ -184,6 +206,7 @@ class App {
     switch (key) {
       case 'color': m.setColor(s.color); break;
       case 'trim': if (s.trim) m.setTrim(s.trim); else { m.trimId = null; m.setColor(s.color); } break;
+      case 'finish': m.setFinish(s.finish); break;
       case 'keycaps': m.setKeycaps(s.keycaps); break;
       case 'ribbon': case 'red': {
         const rb = RIBBONS.find(r => r.id === s.ribbon) || RIBBONS[0];
@@ -198,23 +221,39 @@ class App {
         this.page.paper = s.paper;
         this.surface.setPaper(s.paper);
         this._bumpFor(this.surface);
+        this.ui && this.ui.refreshPages();
+        break;
+      case 'template':
+        this.page.template = s.template;
+        this.surface.setTemplate(s.template, this._pageMeta(this.page));
+        this.ui && this.ui.refreshPages();
         break;
       case 'mood':
         this.stage.setMood(s.mood);
         document.body.classList.remove('mood-morning', 'mood-lamp', 'mood-midnight');
         document.body.classList.add('mood-' + s.mood);
         break;
+      case 'view':
+        this.stage.setView(s.view);
+        s.closeup = s.view === 'paper';
+        document.getElementById('btnClose').setAttribute('aria-pressed', String(s.closeup));
+        document.querySelectorAll('.views button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === s.view)));
+        break;
       case 'closeup':
-        this.stage.zoom = s.closeup ? 1.75 : 1;
-        this.stage.dirty = true;
+        s.view = s.closeup ? 'paper' : 'type';
+        this.stage.setView(s.view);
         document.getElementById('btnClose').setAttribute('aria-pressed', String(!!s.closeup));
+        document.querySelectorAll('.views button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === s.view)));
         break;
       case 'mode':
         document.body.classList.toggle('mode-draw', s.mode === 'draw');
         document.body.classList.toggle('mode-write', s.mode !== 'draw');
         document.getElementById('drawbar').hidden = s.mode !== 'draw';
         break;
-      case 'spacing': this.car.spacing = s.spacing; break;
+      case 'spacing':
+        this.car.spacing = s.spacing;
+        m.setSpacingLever(s.spacing);
+        break;
       case 'lineEnds': this.car.lineEnds = s.lineEnds; break;
       case 'margins': case 'marginL': case 'marginR':
         this.car.marginL = s.marginL; this.car.marginR = s.marginR;
@@ -386,7 +425,7 @@ class App {
   }
 
   _afterType(resetLook = true) {
-    if (resetLook) this.stage.lookTarget = 0;
+    if (resetLook) { this.stage.lookTarget = 0; this.page.updated = Date.now(); }
     document.body.classList.add('typing');
     this.updateStatus();
     this.save();
@@ -394,28 +433,38 @@ class App {
 
   _shake() {
     const g = this.machine.group;
-    const t0 = this.now();
     this.machine._tween(0.18, t => { g.position.x = Math.sin(t * Math.PI * 6) * 0.06 * (1 - t); }, () => { g.position.x = 0; });
   }
 
-  // ------------------------------------------------------------ sheets
-  newSheet() {
-    if (!this.page.strikes.length) { this.hint('This sheet is still blank'); return; }
-    this.nextSheet({ reason: 'new' });
+  // ------------------------------------------------------------ sheets & archive
+  newSheet(opts = {}) {
+    if (!opts.force && !this.page.strikes.length && !opts.template) { this.hint('This sheet is still blank'); return; }
+    this.nextSheet({ reason: 'new', ...opts });
   }
 
-  nextSheet({ reason } = {}) {
+  nextSheet({ reason, template, paper, tag, stamp, typeDate } = {}) {
     if (this.changingSheet) return;
     this.changingSheet = true;
     this.save();
     this.snd('paperOut');
     if (reason === 'full') this.toast('Sheet full. Rolling in a fresh one.');
-    this.machine.ejectPaper(0.95, () => {
-      const p = newPage(this.s.paper);
+    const tpl = template || this.s.template || 'blank';
+    const ppr = paper || this.s.paper;
+    if (template) this.s.template = template;
+    if (paper) this.s.paper = paper;
+    this.machine.ejectPaper(0.9, () => {
+      const p = newPage(ppr, {
+        template: tpl,
+        stamp: stamp !== undefined ? stamp : (tpl === 'dossier' ? 'secret' : null),
+        tag: tag || (tpl === 'dossier' ? 'Dossier' : tpl === 'journal' ? 'Journal' : tpl === 'letter' ? 'Letter' : 'Thought'),
+        fileNo: this.state.nextFileNo++,
+        row: tpl === 'dossier' ? 8 : LAYOUT.TOP,
+      });
       this.state.pages.push(p);
       this.state.current = this.state.pages.length - 1;
       this._loadPage(true);
       this.changingSheet = false;
+      if (typeDate) setTimeout(() => this.stampDateHeader(), 1150);
     });
   }
 
@@ -432,23 +481,35 @@ class App {
 
   _loadPage(feed) {
     const p = this.page;
+    this.s.paper = p.paper;
+    this.s.template = p.template || 'blank';
     if (p.paper !== this.surface.paper) { this.surface.setPaper(p.paper); this._bumpFor(this.surface); }
-    this.surface.render(p.strikes, p.ghosts);
+    this.surface.render(p.strikes, p.ghosts, {
+      template: p.template || 'blank',
+      stamp: p.stamp || null,
+      meta: this._pageMeta(p),
+    });
     this.texReady = false;
     this.car.col = p.cursor?.col ?? this.s.marginL;
-    this.car.row = p.cursor?.row ?? LAYOUT.TOP;
+    this.car.row = p.cursor?.row ?? (p.template === 'dossier' ? 8 : LAYOUT.TOP);
     this.machine.setColumn(this.car.col, feed ? 0.25 : 0);
     if (feed) { this.machine.feedPaper(this.car.row, 1.1); this.snd('paperIn'); }
     else this.machine.setRow(this.car.row, 0);
     this.updateStatus();
     this.save();
+    this.ui && this.ui.sync('paper');
+    this.ui && this.ui.sync('template');
     this.ui && this.ui.refreshPages();
   }
 
   deletePage(i) {
     const pages = this.state.pages;
     if (pages.length === 1) {
-      pages[0] = newPage(this.s.paper);
+      pages[0] = newPage(this.s.paper, {
+        template: this.s.template || 'blank',
+        fileNo: this.state.nextFileNo++,
+        row: this.s.template === 'dossier' ? 8 : LAYOUT.TOP,
+      });
       this.state.current = 0;
       this._loadPage(true);
       return;
@@ -459,6 +520,65 @@ class App {
     if (wasCurrent) this._loadPage(true);
     this.save();
     this.ui && this.ui.refreshPages();
+  }
+
+  setStamp(stampId, i = this.state.current) {
+    const p = this.state.pages[i];
+    if (!p) return;
+    p.stamp = stampId || null;
+    p.updated = Date.now();
+    if (i === this.state.current) {
+      this.surface.setStamp(p.stamp);
+      this.stage.dirty = true;
+    }
+    if (p.stamp) {
+      this.snd('stamp');
+      this.toast(`Stamped: ${p.stamp.toUpperCase()}`);
+    } else {
+      this.toast('Stamp cleared');
+    }
+    this.save();
+    this.ui && this.ui.refreshPages();
+  }
+
+  updatePageMeta(i, patch) {
+    const p = this.state.pages[i];
+    if (!p) return;
+    Object.assign(p, patch, { updated: Date.now() });
+    if (i === this.state.current) {
+      if (patch.template !== undefined) { this.s.template = patch.template; this.surface.setTemplate(patch.template, this._pageMeta(p)); }
+      if (patch.stamp !== undefined) { this.surface.setStamp(patch.stamp); if (patch.stamp) this.snd('stamp'); }
+      this.stage.dirty = true;
+      this.updateStatus();
+    }
+    this.save();
+    this.ui && this.ui.refreshPages();
+  }
+
+  stampDateHeader() {
+    if (this.job) return;
+    const d = new Date();
+    const dateStr = d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+    const timeStr = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    const header = `${dateStr} — ${timeStr}\n\n`;
+    this.typeText(header, { speed: 1.5, rhythm: 0.72 });
+  }
+
+  exportBackupJSON() {
+    return JSON.stringify(serializeState(this.state), null, 2);
+  }
+
+  importBackupJSON(text) {
+    const parsed = deserializeState(JSON.parse(text));
+    if (!parsed || !parsed.pages.length) throw new Error('No pages found in archive file');
+    this.state.pages = parsed.pages;
+    this.state.current = clamp(parsed.current | 0, 0, parsed.pages.length - 1);
+    this.state.nextFileNo = parsed.nextFileNo;
+    if (parsed.settings) this.state.settings = { ...DEFAULTS, ...parsed.settings };
+    this.applyAll();
+    this._loadPage(true);
+    this.store.saveNow(this.state);
+    this.toast(`Restored ${parsed.pages.length} archived sheet${parsed.pages.length === 1 ? '' : 's'}`);
   }
 
   // ------------------------------------------------------------ auto typing (draw mode commits, demos)
@@ -638,7 +758,8 @@ class App {
     const p = this.page, idx = this.state.current + 1, n = this.state.pages.length;
     const line = Math.floor(this.car.row - LAYOUT.TOP) + 1, col = Math.floor(this.car.col) + 1;
     const pos = document.getElementById('stPos');
-    pos.textContent = `p. ${idx}${n > 1 ? '/' + n : ''} · line ${line} · col ${col}`;
+    const fn = p.fileNo ? `File ${formatFileNo(p.fileNo)} · ` : '';
+    pos.textContent = `${fn}p. ${idx}${n > 1 ? '/' + n : ''} · line ${line} · col ${col}`;
     clearTimeout(this._wcTimer);
     this._wcTimer = setTimeout(() => {
       const words = wordCount(pageText(p));
@@ -690,9 +811,15 @@ class App {
       }
       if (this.job) { if (e.key.length === 1 || e.key === 'Enter') e.preventDefault(); return; }
       if (e.ctrlKey || e.metaKey) {
-        if (e.key === 'Enter') { e.preventDefault(); this.newSheet(); }
+        if (e.key === 'Enter') { e.preventDefault(); this.newSheet({ force: true }); }
         else if (e.key.toLowerCase() === 'r' && !e.shiftKey) { e.preventDefault(); this.toggleRibbon(); }
         else if (e.key.toLowerCase() === 's') { e.preventDefault(); this.ui.openExport(); }
+        else if (e.key.toLowerCase() === 'd') { e.preventDefault(); this.stampDateHeader(); }
+        return;
+      }
+      if (e.altKey && ['1', '2', '3'].includes(e.key)) {
+        e.preventDefault();
+        this.set('view', e.key === '1' ? 'desk' : e.key === '2' ? 'type' : 'paper');
         return;
       }
       if (e.altKey && e.key.length === 1) return;

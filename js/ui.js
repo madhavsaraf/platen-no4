@@ -1,9 +1,9 @@
 // Panels, reading view, pages, welcome card. Plain DOM; every control writes through app.set().
-import { COLORS, TRIMS, KEYCAPS } from './machine.js';
-import { PAPERS, RIBBONS, INKS, TYPEFACES, PageSurface, strikeRect } from './ink.js';
+import { COLORS, TRIMS, KEYCAPS, FINISHES } from './machine.js';
+import { PAPERS, RIBBONS, INKS, TYPEFACES, TEMPLATES, STAMPS, PageSurface, strikeRect } from './ink.js';
 import { separateInk, cropRect, cropData, exportName } from './export.js';
-import { MOODS } from './scene.js';
-import { LAYOUT, pageText, wordCount, pagesMarkdown } from './page.js';
+import { MOODS, VIEWS } from './scene.js';
+import { LAYOUT, ENTRY_TAGS, formatFileNo, autoTitle, pageText, wordCount, pagesMarkdown } from './page.js';
 
 // mirrors js/audio.js (kept here so the panels work even before the sound engine has loaded)
 const PROFILES = [{ id: 'portable', name: 'Portable' }, { id: 'desk', name: 'Desk machine' }];
@@ -38,6 +38,8 @@ export class UI {
     this.panel = null;
     this.syncers = new Map();
     this.thumbCache = new Map();
+    this.archiveQuery = '';
+    this.archiveFilter = 'all';
     this._bind();
   }
 
@@ -49,7 +51,10 @@ export class UI {
       if (this.panel === p && this.drawerOpen()) this.closeDrawer(); else this.openDrawer(p);
     }));
     document.getElementById('drawerClose').addEventListener('click', () => this.closeDrawer());
-    document.getElementById('btnClose').addEventListener('click', () => app.set('closeup', !app.s.closeup));
+    document.getElementById('btnClose').addEventListener('click', () => {
+      const next = app.s.view === 'paper' ? 'type' : 'paper';
+      app.set('view', next);
+    });
     document.getElementById('btnFull').addEventListener('click', () => {
       if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {});
     });
@@ -57,6 +62,10 @@ export class UI {
       app.unlockAudio();
       app.set('mode', b.dataset.mode);
       if (b.dataset.mode === 'draw') app.hint('Draw mode: arrows move half steps, click the sheet to place the carriage.', 4200);
+    }));
+    document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => {
+      app.unlockAudio();
+      app.set('view', b.dataset.view);
     }));
     document.getElementById('ribbonLever').addEventListener('click', () => app.toggleRibbon());
     // draw bar
@@ -97,7 +106,7 @@ export class UI {
     this.panel = name;
     this.syncers.clear();
     this.body.replaceChildren();
-    const titles = { machine: 'Machine', sound: 'Sound', writing: 'Writing', pages: 'Pages', help: 'How it works' };
+    const titles = { machine: 'Machine', sound: 'Sound', writing: 'Writing', pages: 'Archive & Records', help: 'How it works' };
     this.title.textContent = titles[name];
     this['_panel_' + name]();
     this.drawer.classList.add('open');
@@ -201,14 +210,17 @@ export class UI {
 
     this.body.append(
       this._sec(['Enamel', colorName], sw),
+      this._sec('Finish', this._seg('finish', FINISHES)),
       this._sec('Trim', this._seg('trim', [{ id: null, name: 'Matched' }, ...TRIMS])),
       this._sec('Keys', this._seg('keycaps', KEYCAPS)),
       this._sec(['Paper', paperName], ps, h('p', { class: 'note' }, 'Changes the sheet in the machine and every new one.')),
+      this._sec('Stationery', this._seg('template', TEMPLATES)),
       this._sec('Ribbon', rbWrap),
       this._sec('Ribbon ink', this._range('wear', { left: 'fresh', right: 'worn' })),
       this._sec('Typeface', this._seg('typeface', TYPEFACES.map(t => ({
         id: t.id, label: [h('span', { style: `font-family:'${t.family}'` }, 'Aa'), h('small', {}, t.name)] })), { cls: 'fonts' })),
       this._sec('Light', this._seg('mood', MOODS)),
+      this._sec('Camera', this._seg('view', VIEWS)),
     );
   }
 
@@ -247,22 +259,107 @@ export class UI {
 
   _panel_pages() {
     const app = this.app;
+    const p = app.page;
+
+    // rubber stamp picker for the active sheet
+    const stampWrap = h('div', { class: 'stamp-row', role: 'radiogroup', 'aria-label': 'Rubber stamp' });
+    const renderStamps = () => {
+      stampWrap.replaceChildren();
+      STAMPS.forEach(st => {
+        const active = (app.page.stamp || null) === st.id;
+        const b = h('button', {
+          class: 'stamp-pill' + (active ? ' on' : ''),
+          style: st.id ? `--sc:${st.color}` : '',
+          onclick: () => { app.setStamp(st.id); renderStamps(); },
+        }, st.name);
+        stampWrap.append(b);
+      });
+    };
+    renderStamps();
+
+    // quick metadata edit for the active sheet
+    const titleInput = h('input', {
+      type: 'text', class: 'arch-input', placeholder: 'Title or subject (optional)…',
+      value: p.title || '',
+      oninput: () => app.updatePageMeta(app.state.current, { title: titleInput.value }),
+    });
+
+    const tagSelect = h('select', {
+      class: 'arch-select',
+      'aria-label': 'Category tag',
+      onchange: () => app.updatePageMeta(app.state.current, { tag: tagSelect.value }),
+    }, h('option', { value: '' }, 'No tag'), ...ENTRY_TAGS.map(t => h('option', { value: t, selected: p.tag === t }, t)));
+
+    // archive search + filter tabs
+    const searchInput = h('input', {
+      type: 'search', class: 'arch-input arch-search', placeholder: 'Search thoughts, titles, file #…',
+      value: this.archiveQuery,
+      oninput: () => { this.archiveQuery = searchInput.value; this.refreshPages(true); },
+    });
+
+    const filters = [
+      { id: 'all', name: 'All' }, { id: 'pinned', name: 'Pinned' },
+      ...ENTRY_TAGS.map(t => ({ id: t, name: t })),
+    ];
+    const filterBar = h('div', { class: 'filter-row' });
+    const syncFilters = () => {
+      filterBar.replaceChildren();
+      filters.forEach(f => filterBar.append(h('button', {
+        class: 'fchip' + (this.archiveFilter === f.id ? ' on' : ''),
+        onclick: () => { this.archiveFilter = f.id; syncFilters(); this.refreshPages(true); },
+      }, f.name)));
+    };
+    syncFilters();
+
+    const fileInput = h('input', {
+      type: 'file', accept: '.json,application/json', hidden: true,
+      onchange: async () => {
+        const f = fileInput.files && fileInput.files[0];
+        if (!f) return;
+        try { app.importBackupJSON(await f.text()); this.openDrawer('pages'); }
+        catch (err) { app.toast('Invalid archive file'); console.warn(err); }
+        fileInput.value = '';
+      },
+    });
+
     this.body.append(
-      this._sec('This sheet',
-        h('div', { class: 'row2' },
-          h('button', { class: 'btn', onclick: () => this.openReader(app.state.current) }, 'Read it'),
-          h('button', { class: 'btn', onclick: () => { app.newSheet(); } }, 'Fresh sheet')),
+      this._sec(['Active sheet', h('em', {}, `File No. ${formatFileNo(p.fileNo || 1)}`)],
+        titleInput,
+        h('div', { class: 'row2', style: 'margin-top:6px;gap:8px;align-items:center' },
+          tagSelect,
+          h('button', {
+            class: 'btn' + (p.pinned ? ' primary' : ''), style: 'margin:0;text-align:center',
+            onclick: () => { app.updatePageMeta(app.state.current, { pinned: !app.page.pinned }); this.openDrawer('pages'); },
+          }, p.pinned ? '★ Pinned' : '☆ Pin entry')),
+        h('div', { class: 'row2', style: 'margin-top:4px' },
+          h('button', { class: 'btn', onclick: () => this.openReader(app.state.current) }, 'Read flat'),
+          h('button', { class: 'btn', onclick: () => { this.closeDrawer(); app.stampDateHeader(); } }, 'Type date & time')),
         h('button', { class: 'btn', onclick: () => this.openExport() }, 'Save as image (PNG)'),
       ),
-      this._sec('Everything',
+      this._sec('Rubber stamp', stampWrap),
+      this._sec('New entry',
+        h('div', { class: 'row2' },
+          h('button', { class: 'btn primary', onclick: () => app.newSheet({ force: true, template: 'dossier', paper: 'aged', stamp: 'secret', tag: 'Dossier' }) }, '+ Secret dossier'),
+          h('button', { class: 'btn', onclick: () => app.newSheet({ force: true, template: 'journal', paper: 'ivory', stamp: null, tag: 'Journal', typeDate: true }) }, '+ Daily journal')),
+        h('div', { class: 'row2' },
+          h('button', { class: 'btn', onclick: () => app.newSheet({ force: true, template: 'letter', paper: 'laid', stamp: null, tag: 'Letter' }) }, '+ Letter'),
+          h('button', { class: 'btn', onclick: () => app.newSheet({ force: true, template: 'blank', paper: app.s.paper, stamp: null, tag: 'Thought' }) }, '+ Blank sheet')),
+      ),
+      this._sec(['Archive cabinet', h('em', { id: 'archCount' }, `${app.state.pages.length}`)],
+        searchInput, filterBar, this.thumbs = h('div', { class: 'arch-list' })),
+      this._sec('Backup & export',
         h('div', { class: 'row2' },
           h('button', { class: 'btn', onclick: () => this.downloadAllMarkdown(), title: 'Every page in one Markdown file' }, 'Save .md'),
           h('button', { class: 'btn', onclick: () => this.downloadAllText() }, 'Save .txt')),
-        h('button', { class: 'btn', onclick: () => this.copyAll() }, 'Copy all text'),
-        h('button', { class: 'btn', onclick: () => this.printPages(app.state.pages.map((_, i) => i)) }, 'Print or save as PDF'),
-        h('p', { class: 'note' }, 'Markdown keeps your paragraphs; drawings go in as code blocks, character for character.'),
+        h('div', { class: 'row2' },
+          h('button', { class: 'btn', onclick: () => this.downloadBackup(), title: 'Full lossless backup including keystrokes & stamps' }, 'Backup .json'),
+          h('button', { class: 'btn', onclick: () => fileInput.click() }, 'Restore .json')),
+        fileInput,
+        h('div', { class: 'row2' },
+          h('button', { class: 'btn', onclick: () => this.copyAll() }, 'Copy all text'),
+          h('button', { class: 'btn', onclick: () => this.printPages(app.state.pages.map((_, i) => i)) }, 'Print / PDF')),
+        h('p', { class: 'note' }, 'Everything stays privately in your browser (IndexedDB). Use Backup .json anytime for a portable copy of your entire archive.'),
       ),
-      this._sec(['Sheets', h('em', {}, `${app.state.pages.length}`)], this.thumbs = h('div', { class: 'thumbs' })),
     );
     this.refreshPages(true);
   }
@@ -271,38 +368,74 @@ export class UI {
     const rows = [
       ['Enter', 'Carriage return and line feed'], ['Backspace', 'Back one space (lifts the letter with correction tape)'],
       ['Tab', 'Jump to the next tab stop'], ['Arrows', 'Move the carriage / roll the platen (half steps in Draw)'],
-      ['Ctrl+R', 'Switch ribbon colour (black / red)'], ['Ctrl+Enter', 'Pull the sheet and roll in a fresh one'],
-      ['Ctrl+S', 'Save the sheet, just the ink, or a photo of the machine as a PNG'],
-      ['Esc', 'Hide everything but the machine; stops auto typing'], ['Scroll', 'Look up the page'], ['Ctrl+scroll', 'Zoom'],
+      ['Ctrl+D', 'Auto-type today’s date & time'], ['Ctrl+R', 'Switch ribbon colour (black / red)'],
+      ['Ctrl+Enter', 'File sheet & roll in a fresh one'], ['Ctrl+S', 'Save sheet, ink, or desk photo as PNG'],
+      ['Alt+1 / 2 / 3', 'Camera view: Desk · Type · Paper'], ['Esc', 'Hide everything but the machine; stop auto typing'],
+      ['Scroll', 'Look up the page'], ['Ctrl+scroll', 'Zoom'],
       ['Click the sheet', 'Move the carriage there'], ['Click the lever', 'Carriage return'], ['Click a knob', 'Roll the platen one line'],
     ];
     const t = h('table', { class: 'keys-help' }, ...rows.map(([k, v]) => h('tr', {}, h('td', {}, h('kbd', {}, k)), h('td', {}, v))));
     this.body.append(
       this._sec('Keys', t),
-      this._sec('Draw mode', h('p', { class: 'note' }, 'Typewriter art the old way: arrows move half a space or half a line, Overstrike keeps the carriage still so you can stack letters into darker tones. Sketch & picture lets you draw shapes or drop in a photo; the machine then types it out by itself, at a typist’s pace.')),
-      this._sec('Guide', h('p', { class: 'note' }, 'Own a real typewriter? Guide turns the sheet (or a planned drawing) into setup steps and line-by-line instructions: spaces, characters and overstrikes. Tick lines off as you type, or print it.')),
-      this._sec('About', h('p', { class: 'note' }, 'Platen is a cozy typewriter for slow writing and typewriter art. The machine is modelled in Three.js, the paper and ink are drawn pixel by pixel, and every sound is synthesised. Your pages stay in this browser.')),
+      this._sec('Archive & dossiers', h('p', { class: 'note' }, 'Every sheet is automatically stored in your browser with a File No., category tag, optional rubber stamp (SECRET, CONFIDENTIAL, FILED, PERSONAL, DRAFT), and pre-printed stationery template. Search, pin, read flat, or export a full .json / .md backup anytime.')),
+      this._sec('Draw mode', h('p', { class: 'note' }, 'Typewriter art the old way: arrows move half a space or half a line, Overstrike keeps the carriage still so you can stack letters into darker tones. Sketch & picture lets you draw shapes or drop in a photo; the machine then types it out by itself.')),
+      this._sec('Guide', h('p', { class: 'note' }, 'Own a real typewriter? Guide turns any sheet into setup steps and line-by-line instructions.')),
+      this._sec('About', h('p', { class: 'note' }, 'Platen No. 4 — built in Three.js with WWII crinkle lacquer, spinning brass ribbon spools, banker’s lamplight, pixel-level ribbon ink, and 100% synthesised Web Audio mechanics.')),
     );
   }
 
-  // ------------------------------------------------------------ pages + thumbnails
+  // ------------------------------------------------------------ archive cards + thumbnails
   refreshPages(force = false) {
     if (!this.thumbs || this.panel !== 'pages' || (!force && !this.drawerOpen())) return;
     const app = this.app;
+    const q = (this.archiveQuery || '').trim().toLowerCase();
+    const f = this.archiveFilter || 'all';
+    const items = app.state.pages.map((p, i) => ({ p, i })).filter(({ p }) => {
+      if (f === 'pinned' && !p.pinned) return false;
+      if (f !== 'all' && f !== 'pinned' && p.tag !== f) return false;
+      if (q) {
+        const hay = `${formatFileNo(p.fileNo || 1)} ${p.title || ''} ${p.tag || ''} ${p.stamp || ''} ${pageText(p)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }).sort((a, b) => (b.p.pinned ? 1 : 0) - (a.p.pinned ? 1 : 0) || (b.p.updated || b.p.created) - (a.p.updated || a.p.created));
+
+    const cnt = document.getElementById('archCount');
+    if (cnt) cnt.textContent = `${items.length}${items.length !== app.state.pages.length ? ' / ' + app.state.pages.length : ''}`;
+
     this.thumbs.replaceChildren();
-    app.state.pages.forEach((p, i) => {
+    if (!items.length) {
+      this.thumbs.append(h('p', { class: 'note', style: 'text-align:center;padding:12px 0' }, 'No matching records found.'));
+      return;
+    }
+    items.forEach(({ p, i }) => {
       const c = this._thumb(p);
-      const b = h('button', { class: 'thumb' + (i === app.state.current ? ' current' : ''), onclick: () => this.openReader(i), title: 'Read page ' + (i + 1) },
-        c, h('span', {}, `${i + 1}${i === app.state.current ? ' · in machine' : ''}`));
-      this.thumbs.append(b);
+      const txt = pageText(p);
+      const words = wordCount(txt);
+      const title = autoTitle(p, `Untitled sheet ${formatFileNo(p.fileNo || (i + 1))}`);
+      const d = new Date(p.updated || p.created);
+      const dateStr = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      const card = h('div', { class: 'arch-card' + (i === app.state.current ? ' current' : ''), onclick: () => this.openReader(i), role: 'button', tabindex: '0' },
+        h('div', { class: 'arch-thumb' }, c),
+        h('div', { class: 'arch-meta' },
+          h('div', { class: 'arch-top' },
+            h('span', { class: 'arch-num' }, `#${formatFileNo(p.fileNo || (i + 1))}`),
+            p.stamp ? h('span', { class: 'arch-badge stamp' }, p.stamp.toUpperCase()) : null,
+            p.pinned ? h('span', { class: 'arch-pin', title: 'Pinned' }, '★') : null,
+          ),
+          h('div', { class: 'arch-title' }, title),
+          h('div', { class: 'arch-sub' }, `${i === app.state.current ? 'In machine · ' : ''}${dateStr} · ${words}w${p.tag ? ' · ' + p.tag : ''}`),
+        ),
+      );
+      this.thumbs.append(card);
     });
   }
 
   _thumb(p) {
-    const key = p.id + ':' + p.strikes.length + ':' + p.ghosts.length + ':' + p.paper;
+    const key = `${p.id}:${p.strikes.length}:${p.ghosts.length}:${p.paper}:${p.template || 'blank'}:${p.stamp || ''}:${p.fileNo || 1}`;
     let src = this.thumbCache.get(key);
     if (!src) {
-      const s = new PageSurface({ paper: p.paper, scale: 0.12 });
+      const s = new PageSurface({ paper: p.paper, scale: 0.12, template: p.template || 'blank', stamp: p.stamp || null, meta: { id: p.id, fileNo: p.fileNo || 1, created: p.created } });
       s.render(p.strikes, p.ghosts);
       src = s.canvas;
       this.thumbCache.set(key, src);
@@ -316,7 +449,10 @@ export class UI {
     const app = this.app;
     if (i === app.state.current && scale === 1) return app.surface;
     const p = app.state.pages[i];
-    const s = new PageSurface({ paper: p.paper, scale });
+    const s = new PageSurface({
+      paper: p.paper, scale, template: p.template || 'blank', stamp: p.stamp || null,
+      meta: { id: p.id, fileNo: p.fileNo || 1, created: p.created },
+    });
     s.render(p.strikes, p.ghosts);
     return s;
   }
@@ -330,12 +466,21 @@ export class UI {
     cv.width = src.width; cv.height = src.height;
     cv.getContext('2d').drawImage(src, 0, 0);
     const text = pageText(p);
-    document.getElementById('readerTitle').textContent = `Page ${i + 1}`;
+    document.getElementById('readerTitle').textContent = autoTitle(p, `File ${formatFileNo(p.fileNo || (i + 1))}`);
     const d = new Date(p.created);
-    document.getElementById('readerMeta').textContent = `${wordCount(text)} words · ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+    const bits = [`File No. ${formatFileNo(p.fileNo || (i + 1))}`, `${wordCount(text)} words`, d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })];
+    if (p.tag) bits.push(p.tag);
+    if (p.stamp) bits.push(p.stamp.toUpperCase());
+    document.getElementById('readerMeta').textContent = bits.join(' · ');
     document.querySelector('#reader [data-act="load"]').hidden = i === app.state.current;
     const m = document.getElementById('reader');
     m.classList.add('open'); m.setAttribute('aria-hidden', 'false');
+  }
+
+  downloadBackup() {
+    const d = new Date().toISOString().slice(0, 10);
+    download(new Blob([this.app.exportBackupJSON()], { type: 'application/json;charset=utf-8' }), `platen-archive-${d}.json`);
+    this.app.toast(`Saved platen-archive-${d}.json`);
   }
 
   closeReader() {
@@ -424,7 +569,12 @@ export class UI {
     const scale = full ? size : 1;
     let surf = app.surface;
     if (i !== app.state.current || scale !== 1) {
-      surf = new PageSurface({ paper: p.paper, scale });
+      surf = new PageSurface({
+        paper: p.paper, scale,
+        template: p.template || 'blank',
+        stamp: what === 'sheet' ? (p.stamp || null) : null,
+        meta: { id: p.id, fileNo: p.fileNo || 1, created: p.created },
+      });
       surf.render(p.strikes, p.ghosts);
     }
     const W = surf.width, H = surf.height;

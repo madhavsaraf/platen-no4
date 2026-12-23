@@ -10,12 +10,37 @@ export const LAYOUT = {
   TAB: 5,
 };
 
+export const ENTRY_TAGS = ['Journal', 'Thought', 'Dossier', 'Letter', 'Draft'];
+
+export function formatFileNo(n) {
+  return String(Math.max(1, n | 0)).padStart(4, '0');
+}
+
+export function autoTitle(page, fallback = '') {
+  if (page && page.title && page.title.trim()) return page.title.trim();
+  const txt = page ? pageText(page) : '';
+  const first = txt.split('\n').map(l => l.trim()).find(Boolean);
+  if (!first) return fallback;
+  return first.length > 42 ? first.slice(0, 41).trimEnd() + '…' : first;
+}
+
 let idCounter = 0;
-export function newPage(paper = 'ivory') {
+export function newPage(paper = 'ivory', opts = {}) {
+  const now = Date.now();
   return {
-    id: Date.now().toString(36) + (idCounter++).toString(36),
-    paper, strikes: [], ghosts: [], created: Date.now(),
-    cursor: { col: LAYOUT.MARGIN_L, row: LAYOUT.TOP },
+    id: now.toString(36) + (idCounter++).toString(36),
+    paper,
+    template: opts.template || 'blank',
+    stamp: opts.stamp || null,
+    title: opts.title || '',
+    tag: opts.tag || '',
+    pinned: !!opts.pinned,
+    fileNo: opts.fileNo || null,
+    strikes: [],
+    ghosts: [],
+    created: now,
+    updated: now,
+    cursor: { col: LAYOUT.MARGIN_L, row: opts.row ?? LAYOUT.TOP },
   };
 }
 
@@ -168,7 +193,13 @@ export function pageMarkdown(page, number) {
   const text = pageText(page);
   if (!text.trim()) return '';
   const art = looksLikeArt(page);
-  const head = `## Page ${number}\n\n*${mdDate(page.created || Date.now())}${art ? ' · typewriter art' : ''}*\n\n`;
+  const label = page.title && page.title.trim() ? `${page.title.trim()} (Page ${number})` : `Page ${number}`;
+  const bits = [mdDate(page.created || Date.now())];
+  if (page.fileNo) bits.push(`File No. ${formatFileNo(page.fileNo)}`);
+  if (page.tag) bits.push(page.tag);
+  if (page.stamp) bits.push(`[${page.stamp.toUpperCase()}]`);
+  if (art) bits.push('typewriter art');
+  const head = `## ${label}\n\n*${bits.join(' · ')}*\n\n`;
   if (art) {
     const fence = text.includes('```') ? '~~~~' : '```';
     return head + fence + 'text\n' + text + '\n' + fence + '\n';

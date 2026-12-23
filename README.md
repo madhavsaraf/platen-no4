@@ -2,25 +2,31 @@
 
 <img src="docs/hero.jpg" alt="Platen: a green enamel typewriter on a walnut desk under lamplight, a letter half-typed on cream paper" width="100%">
 
-# Platen
+# Platen No. 4
 
-**A cozy typewriter for the web.**<br>
-A 3D manual typewriter in your browser, with real-feeling paper, ribbon ink and mechanical sound.<br>
-For writing slowly, and for typewriter art.
+**A vintage WWII-era 3D typewriter and personal thought archive.**<br>
+Built on [winchxyz/platen](https://github.com/winchxyz/platen) with crinkle lacquer, spinning brass spools, a full walnut writer's desk under a banker's lamp, stationery dossiers, rubber stamps, and a searchable Archive &amp; Records drawer.
 
-[![Live demo](https://img.shields.io/badge/type%20now-winchxyz.github.io%2Fplaten-2f4a3a?style=for-the-badge&logo=githubpages&logoColor=f3ead6)](https://winchxyz.github.io/platen/)
-[![Watch the intro](https://img.shields.io/badge/%E2%96%B6%20watch-40%20s%20intro-6a2328?style=for-the-badge)](https://winchxyz.github.io/platen/docs/platen-intro.mp4)
+[![Live demo](https://img.shields.io/badge/type%20now-madhavsaraf.github.io%2Fplaten--no4-2f4a3a?style=for-the-badge&logo=githubpages&logoColor=f3ead6)](https://madhavsaraf.github.io/platen-no4/)
 
-[![tests](https://img.shields.io/github/actions/workflow/status/winchxyz/platen/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/winchxyz/platen/actions/workflows/tests.yml)
+[![tests](https://img.shields.io/github/actions/workflow/status/madhavsaraf/platen-no4/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/madhavsaraf/platen-no4/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b08d57?style=flat-square)](LICENSE)
 [![Three.js](https://img.shields.io/badge/three.js-r185-1d1d1d?style=flat-square&logo=threedotjs)](https://threejs.org)
 [![Web Audio](https://img.shields.io/badge/sound-100%25%20synthesised-5a4c3f?style=flat-square&logo=audacity&logoColor=white)](#sound)
 [![Vanilla JS](https://img.shields.io/badge/vanilla-ES%20modules-e9c46a?style=flat-square&logo=javascript&logoColor=1d1d1d)](js/)
 [![No build step](https://img.shields.io/badge/build%20step-none-253c30?style=flat-square)](#run-it-locally)
 [![Privacy](https://img.shields.io/badge/your%20pages-stay%20in%20your%20browser-45535f?style=flat-square)](#privacy)
-[![Last commit](https://img.shields.io/github/last-commit/winchxyz/platen?style=flat-square&color=8c6b3c)](https://github.com/winchxyz/platen/commits/main)
+[![Last commit](https://img.shields.io/github/last-commit/madhavsaraf/platen-no4?style=flat-square&color=8c6b3c)](https://github.com/madhavsaraf/platen-no4/commits/main)
 
 </div>
+
+---
+
+## What's new in Platen No. 4
+
+- **Real-life typewriter finish & details**: WWII **crinkle lacquer** (default) or **gloss enamel** with generated normal/roughness maps, open spool wells with rotating spoked brass/chrome ribbon spools, side double-pinstripe trim, brass foot collars, rivets, convex glass-top key lenses, working line-spacing lever, and wire paper support.
+- **Full writer's desk stage**: Oil-rubbed walnut desk, wainscoting wall with framed sepia contour map, stitched leather blotter with brass corners, arched green-glass banker's lamp, bakelite rotary telephone, `SECRET` `DEPARTMENT OF RECORDS` manila dossier, coffee mug, pen tray with pencil & fountain pen, rubber stamp & ink pad, floating dust motes, and `Desk` / `Type` / `Paper` camera views (`Alt+1` / `2` / `3`).
+- **Stationery, stamps & Archive & Records**: Stationery templates (`Dossier`, `Journal`, `Letter`, `Ruled`, `Blank`), distressed multiply-blended rubber stamps (`SECRET`, `CONFIDENTIAL`, `FILED`, `PERSONAL`, `DRAFT`) with synthesized stamp thud audio, editable titles, tags, pinning, `Ctrl+D` date/time stamping, live search & filter chips, quick-create buttons, and `.json` backup/restore (IndexedDB schema v2, backwards-compatible with v1).
 
 ---
 
@@ -156,8 +162,8 @@ Static ES modules, no framework, no bundler. The sheet is a 2040 × 2640 canvas 
 ## Run it locally
 
 ```bash
-git clone https://github.com/winchxyz/platen.git
-cd platen
+git clone https://github.com/madhavsaraf/platen-no4.git
+cd platen-no4
 node dev-server.js        # http://localhost:8875
 ```
 
@@ -174,6 +180,7 @@ no account and no analytics. Pictures you drop into Draw mode are read locally a
 
 ## Credits
 
+- Based on [winchxyz/platen](https://github.com/winchxyz/platen) by winch (MIT).
 - [three.js](https://threejs.org) (MIT), vendored in `js/vendor/`.
 - Typefaces from Google Fonts: [Courier Prime](https://fonts.google.com/specimen/Courier+Prime) (OFL),
   [Special Elite](https://fonts.google.com/specimen/Special+Elite) (Apache 2.0),

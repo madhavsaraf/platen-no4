@@ -1355,6 +1355,28 @@ export class TypewriterAudio {
   paperIn(o = {}) { return this._call('paperIn', [o]); }
   paperOut(o = {}) { return this._call('paperOut', [o]); }
   correction(o = {}) { return this._call('correction', [o]); }
+  stamp() {
+    if (!this.ctx || !this._G || !this._G.machine) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator(), og = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, t);
+    osc.frequency.exponentialRampToValueAtTime(48, t + 0.11);
+    og.gain.setValueAtTime(0.45, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc.connect(og); og.connect(this._G.machine);
+    osc.start(t); osc.stop(t + 0.16);
+    // crisp wooden impact + damp pad snap
+    const len = Math.floor(this.ctx.sampleRate * 0.09);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.18));
+    const ns = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), ng = this.ctx.createGain();
+    ns.buffer = buf; f.type = 'bandpass'; f.frequency.value = 620; f.Q.value = 1.1;
+    ng.gain.setValueAtTime(0.32, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    ns.connect(f); f.connect(ng); ng.connect(this._G.machine);
+    ns.start(t);
+  }
 
   // --- offline
   startRecording(clock) {

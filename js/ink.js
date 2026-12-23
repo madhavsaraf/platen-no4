@@ -118,6 +118,23 @@ export const TYPEFACES = [
   { id: 'cutive', name: 'Cutive', family: 'Cutive Mono' },
 ];
 
+export const TEMPLATES = [
+  { id: 'blank', name: 'Blank' },
+  { id: 'dossier', name: 'Dossier' },
+  { id: 'journal', name: 'Journal' },
+  { id: 'letter', name: 'Letter' },
+  { id: 'ruled', name: 'Ruled' },
+];
+
+export const STAMPS = [
+  { id: null, name: 'None', color: 'transparent' },
+  { id: 'secret', name: 'SECRET', color: '#8f1f19' },
+  { id: 'confidential', name: 'CONFIDENTIAL', color: '#7a1f24' },
+  { id: 'filed', name: 'FILED', color: '#244636' },
+  { id: 'personal', name: 'PERSONAL', color: '#3b3355' },
+  { id: 'draft', name: 'DRAFT', color: '#45535f' },
+];
+
 // ---------------------------------------------------------------------------------------------
 // Fonts
 // ---------------------------------------------------------------------------------------------
@@ -1206,10 +1223,181 @@ function drawGhost(data, W, H, paper, st, scale, clip) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Pre-printed stationery templates & distressed rubber ink stamps
+// ---------------------------------------------------------------------------------------------
+function fmtShortDate(ms) {
+  const d = new Date(ms || Date.now());
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function drawTemplateLayer(ctx, W, H, scale, template, meta = {}) {
+  const s = scale;
+  const cw = GRID.CW * s, rh = GRID.RH * s;
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  const ink = 'rgba(48, 36, 26, 0.72)';
+  const faint = 'rgba(72, 54, 36, 0.28)';
+  const rule = 'rgba(92, 68, 44, 0.22)';
+  const fileNo = String(Math.max(1, (meta.fileNo || 1) | 0)).padStart(4, '0');
+  const dateStr = fmtShortDate(meta.created);
+
+  if (template === 'ruled') {
+    // vintage foolscap: delicate horizontal lines + crimson double left margin rule
+    ctx.strokeStyle = 'rgba(76, 102, 128, 0.22)';
+    ctx.lineWidth = Math.max(0.75, 1.4 * s);
+    for (let r = 6; r <= 62; r++) {
+      const y = (r + 0.92) * rh;
+      ctx.beginPath(); ctx.moveTo(cw * 4, y); ctx.lineTo(W - cw * 4, y); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(154, 52, 46, 0.30)';
+    ctx.lineWidth = Math.max(0.75, 1.5 * s);
+    ctx.beginPath();
+    ctx.moveTo(cw * 9.5, rh * 2.5); ctx.lineTo(cw * 9.5, H - rh * 2.5);
+    ctx.moveTo(cw * 9.85, rh * 2.5); ctx.lineTo(cw * 9.85, H - rh * 2.5);
+    ctx.stroke();
+  } else if (template === 'letter') {
+    // minimal engraved personal stationery header
+    ctx.strokeStyle = 'rgba(72, 54, 36, 0.42)';
+    ctx.lineWidth = Math.max(0.8, 1.8 * s);
+    ctx.beginPath(); ctx.moveTo(W * 0.22, rh * 3.15); ctx.lineTo(W * 0.78, rh * 3.15); ctx.stroke();
+    ctx.strokeStyle = faint;
+    ctx.lineWidth = Math.max(0.6, 1.0 * s);
+    ctx.beginPath(); ctx.moveTo(W * 0.32, rh * 3.38); ctx.lineTo(W * 0.68, rh * 3.38); ctx.stroke();
+    ctx.fillStyle = ink;
+    ctx.font = `italic 600 ${Math.round(52 * s)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('From the Desk', W / 2, rh * 2.35);
+    ctx.font = `400 ${Math.round(18 * s)}px "Courier Prime", monospace`;
+    ctx.fillStyle = 'rgba(64, 48, 34, 0.56)';
+    ctx.fillText(dateStr.toUpperCase(), W / 2, rh * 3.92);
+  } else if (template === 'journal') {
+    // crisp daily journal entry page with subtle guide lines
+    ctx.fillStyle = ink;
+    ctx.font = `600 ${Math.round(48 * s)}px "Cormorant Garamond", Georgia, serif`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Daily Journal', cw * 10, rh * 2.8);
+    ctx.textAlign = 'right';
+    ctx.font = `700 ${Math.round(22 * s)}px "Courier Prime", monospace`;
+    ctx.fillStyle = 'rgba(56, 42, 30, 0.68)';
+    ctx.fillText(`NO. ${fileNo}   ·   ${dateStr.toUpperCase()}`, W - cw * 10, rh * 2.75);
+    ctx.strokeStyle = 'rgba(58, 42, 28, 0.52)';
+    ctx.lineWidth = Math.max(0.8, 2.2 * s);
+    ctx.beginPath(); ctx.moveTo(cw * 10, rh * 3.25); ctx.lineTo(W - cw * 10, rh * 3.25); ctx.stroke();
+    ctx.strokeStyle = 'rgba(58, 42, 28, 0.25)';
+    ctx.lineWidth = Math.max(0.6, 1.0 * s);
+    ctx.beginPath(); ctx.moveTo(cw * 10, rh * 3.48); ctx.lineTo(W - cw * 10, rh * 3.48); ctx.stroke();
+    // quiet sepia typing lines
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = Math.max(0.6, 1.15 * s);
+    for (let r = 6; r <= 62; r++) {
+      const y = (r + 0.92) * rh;
+      ctx.beginPath(); ctx.moveTo(cw * 10, y); ctx.lineTo(W - cw * 10, y); ctx.stroke();
+    }
+  } else if (template === 'dossier') {
+    // WWII archival Department of Records dossier sheet
+    const cx = W / 2;
+    // small circular keyhole emblem
+    ctx.strokeStyle = 'rgba(42, 31, 22, 0.72)';
+    ctx.lineWidth = Math.max(1, 3.2 * s);
+    ctx.beginPath(); ctx.arc(cx, rh * 1.9, 44 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = Math.max(0.6, 1.4 * s);
+    ctx.beginPath(); ctx.arc(cx, rh * 1.9, 36 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(42, 31, 22, 0.78)';
+    ctx.beginPath(); ctx.arc(cx, rh * 1.78, 12 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(cx - 8 * s, rh * 1.84); ctx.lineTo(cx + 8 * s, rh * 1.84);
+    ctx.lineTo(cx + 12 * s, rh * 2.42); ctx.lineTo(cx - 12 * s, rh * 2.42); ctx.closePath(); ctx.fill();
+
+    // agency masthead
+    ctx.fillStyle = 'rgba(38, 28, 20, 0.85)';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `700 ${Math.round(38 * s)}px "Courier Prime", monospace`;
+    ctx.fillText('DEPARTMENT OF RECORDS', cx, rh * 3.55);
+    ctx.font = `400 ${Math.round(20 * s)}px "Courier Prime", monospace`;
+    ctx.fillStyle = 'rgba(54, 40, 28, 0.65)';
+    ctx.fillText('Room 14, Lower Basement  ·  Personal Archive', cx, rh * 4.25);
+
+    // heavy-over-thin archival divider rule
+    ctx.strokeStyle = 'rgba(42, 31, 22, 0.58)';
+    ctx.lineWidth = Math.max(1, 2.8 * s);
+    ctx.beginPath(); ctx.moveTo(cw * 6, rh * 4.82); ctx.lineTo(W - cw * 6, rh * 4.82); ctx.stroke();
+    ctx.lineWidth = Math.max(0.6, 1.0 * s);
+    ctx.beginPath(); ctx.moveTo(cw * 6, rh * 5.02); ctx.lineTo(W - cw * 6, rh * 5.02); ctx.stroke();
+
+    // printed File No. & Date header bar
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${Math.round(22 * s)}px "Courier Prime", monospace`;
+    ctx.fillStyle = 'rgba(46, 34, 24, 0.72)';
+    ctx.fillText(`FILE NO.  ${fileNo}`, cw * 10, rh * 5.65);
+    ctx.textAlign = 'right';
+    ctx.fillText(`DATE  ${dateStr}`, W - cw * 10, rh * 5.65);
+
+    // subtle hairline box along margins
+    ctx.strokeStyle = 'rgba(64, 48, 32, 0.24)';
+    ctx.lineWidth = Math.max(0.7, 1.5 * s);
+    ctx.strokeRect(cw * 6, rh * 4.82, W - cw * 12, H - rh * 7.8);
+    // very faint horizontal typing grid
+    ctx.strokeStyle = 'rgba(68, 52, 34, 0.14)';
+    ctx.lineWidth = Math.max(0.5, 1.0 * s);
+    for (let r = 7; r <= 62; r++) {
+      const y = (r + 0.92) * rh;
+      ctx.beginPath(); ctx.moveTo(cw * 9.5, y); ctx.lineTo(W - cw * 9.5, y); ctx.stroke();
+    }
+    // subtle archive footer
+    ctx.textAlign = 'center';
+    ctx.font = `400 ${Math.round(16 * s)}px "Courier Prime", monospace`;
+    ctx.fillStyle = 'rgba(54, 40, 28, 0.44)';
+    ctx.fillText('RETAIN IN PERMANENT FOLIO — AUTHORIZED ENTRY ONLY', cx, H - rh * 1.9);
+  }
+  ctx.restore();
+}
+
+function stampBounds(scale) {
+  const s = scale;
+  return { x: Math.round(1260 * s), y: Math.round(42 * s), w: Math.round(740 * s), h: Math.round(310 * s) };
+}
+
+function drawStampLayer(ctx, scale, stampId, seedStr = 'stamp') {
+  const def = STAMPS.find(st => st.id === stampId);
+  if (!def || !def.id) return;
+  const s = scale;
+  const off = makeCanvas(Math.round(680 * s), Math.round(190 * s));
+  const o = off.getContext('2d');
+  const ow = off.width, oh = off.height;
+  o.strokeStyle = def.color;
+  o.fillStyle = def.color;
+  o.lineWidth = Math.max(1.5, 10 * s);
+  o.strokeRect(14 * s, 14 * s, ow - 28 * s, oh - 28 * s);
+  o.lineWidth = Math.max(1, 3.5 * s);
+  o.strokeRect(28 * s, 28 * s, ow - 56 * s, oh - 56 * s);
+  const label = def.name;
+  const fs = label.length > 9 ? 54 : label.length > 7 ? 68 : 82;
+  o.font = `700 ${Math.round(fs * s)}px "Courier Prime", "Courier New", monospace`;
+  o.textAlign = 'center'; o.textBaseline = 'middle';
+  o.fillText(label, ow / 2, oh / 2 + 4 * s);
+  // realistic distressed rubber ink pad speckle cutouts
+  const r = rng(hash32('stamp', stampId, seedStr));
+  o.globalCompositeOperation = 'destination-out';
+  const count = Math.round(420 * Math.max(0.3, s));
+  for (let i = 0; i < count; i++) {
+    const x = r() * ow, y = r() * oh;
+    const rad = (0.8 + r() * 4.2) * s;
+    o.globalAlpha = 0.25 + r() * 0.55;
+    o.beginPath(); o.arc(x, y, rad, 0, Math.PI * 2); o.fill();
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = 0.78;
+  ctx.translate(1635 * s, 185 * s);
+  ctx.rotate(0.14);
+  ctx.drawImage(off, -ow / 2, -oh / 2);
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------------------------
 // PageSurface
 // ---------------------------------------------------------------------------------------------
 export class PageSurface {
-  constructor({ paper = 'ivory', scale = 1 } = {}) {
+  constructor({ paper = 'ivory', scale = 1, template = 'blank', stamp = null, meta = {} } = {}) {
     this.scale = scale;
     this.width = Math.round(GRID.W * scale);
     this.height = Math.round(GRID.H * scale);
@@ -1222,6 +1410,10 @@ export class PageSurface {
     this._img = new ImageData(this.width, this.height);
     this.stats = { paperMs: 0, lastRenderMs: 0, adds: 0, addMs: 0 };
     this.paper = null;
+    this.template = template || 'blank';
+    this.stamp = stamp || null;
+    this.meta = meta || {};
+    this._basePixels = null;
     this.setPaper(paper);
   }
 
@@ -1231,15 +1423,47 @@ export class PageSurface {
   // from memory (texSubImage2D with UNPACK_ROW_LENGTH) instead of re-reading the canvas.
   get imageData() { return this._img; }
 
+  _rebuildBase() {
+    if (!this.template || this.template === 'blank') {
+      this._basePixels = this._paper.pixels;
+      return;
+    }
+    const tmp = makeCanvas(this.width, this.height);
+    const tctx = tmp.getContext('2d');
+    tctx.putImageData(new ImageData(new Uint8ClampedArray(this._paper.pixels), this.width, this.height), 0, 0);
+    drawTemplateLayer(tctx, this.width, this.height, this.scale, this.template, this.meta);
+    this._basePixels = tctx.getImageData(0, 0, this.width, this.height).data;
+  }
+
   setPaper(id) {
     if (!PAPER_DEFS[id]) id = 'ivory';
     this._paper = getPaper(id, this.scale);
     this.stats.paperMs = this._paper.ms;
     this.paper = id;
+    this._rebuildBase();
     this._paint(this._strikes, this._ghosts);
   }
 
-  render(strikes, ghosts = []) {
+  setTemplate(id, meta = this.meta) {
+    this.template = id || 'blank';
+    this.meta = meta || {};
+    this._rebuildBase();
+    this._paint(this._strikes, this._ghosts);
+  }
+
+  setStamp(id) {
+    this.stamp = id || null;
+    this._paint(this._strikes, this._ghosts);
+  }
+
+  render(strikes, ghosts = [], opts = null) {
+    if (opts) {
+      let dirtyBase = false;
+      if (opts.template !== undefined && opts.template !== this.template) { this.template = opts.template || 'blank'; dirtyBase = true; }
+      if (opts.meta !== undefined) { this.meta = opts.meta || {}; dirtyBase = true; }
+      if (opts.stamp !== undefined) this.stamp = opts.stamp || null;
+      if (dirtyBase) this._rebuildBase();
+    }
     this._strikes = (strikes || []).filter(s => !s.g);
     this._ghosts = (ghosts || []).concat((strikes || []).filter(s => s.g));
     this._paint(this._strikes, this._ghosts);
@@ -1248,11 +1472,12 @@ export class PageSurface {
   _paint(strikes, ghosts) {
     const t0 = performance.now();
     const data = this._img.data;
-    data.set(this._paper.pixels);
+    data.set(this._basePixels || this._paper.pixels);
     const { width: W, height: H, scale } = this;
     for (const g of ghosts) drawGhost(data, W, H, this._paper, g, scale, null);
     for (const s of strikes) drawStrike(data, W, H, this._paper, s, scale, null);
     this.ctx.putImageData(this._img, 0, 0);
+    if (this.stamp) drawStampLayer(this.ctx, scale, this.stamp, this.meta?.id || this.meta?.fileNo || 'stamp');
     this.stats.lastRenderMs = performance.now() - t0;
     this._mark({ x: 0, y: 0, w: W, h: H });
   }
@@ -1268,8 +1493,17 @@ export class PageSurface {
       this._strikes.push(strike);
       rect = drawStrike(this._img.data, W, H, this._paper, strike, scale, null);
     }
-    if (rect && rect.w > 0 && rect.h > 0) this.ctx.putImageData(this._img, 0, 0, rect.x, rect.y, rect.w, rect.h);
-    else rect = { x: 0, y: 0, w: 0, h: 0 };
+    if (rect && rect.w > 0 && rect.h > 0) {
+      this.ctx.putImageData(this._img, 0, 0, rect.x, rect.y, rect.w, rect.h);
+      if (this.stamp && touches(rect, stampBounds(scale))) {
+        this.ctx.save();
+        this.ctx.beginPath();
+        this.ctx.rect(rect.x, rect.y, rect.w, rect.h);
+        this.ctx.clip();
+        drawStampLayer(this.ctx, scale, this.stamp, this.meta?.id || this.meta?.fileNo || 'stamp');
+        this.ctx.restore();
+      }
+    } else rect = { x: 0, y: 0, w: 0, h: 0 };
     this._mark(rect);
     this.stats.adds++; this.stats.addMs += performance.now() - t0;
     return rect;
@@ -1285,7 +1519,7 @@ export class PageSurface {
     // keep what we know in sync (works whether the caller passes full lists or just the region's)
     if (strikes !== this._strikes) this._strikes = this._strikes.filter(s => !touches(strikeRect(s, scale), r)).concat(inS);
     if (ghosts !== this._ghosts) this._ghosts = this._ghosts.filter(s => !touches(strikeRect(s, scale), r)).concat(inG);
-    const data = this._img.data, px = this._paper.pixels;
+    const data = this._img.data, px = this._basePixels || this._paper.pixels;
     for (let y = r.y; y < r.y + r.h; y++) {
       const o = (y * W + r.x) * 4;
       data.set(px.subarray(o, o + r.w * 4), o);
@@ -1293,6 +1527,14 @@ export class PageSurface {
     for (const g of inG) drawGhost(data, W, H, this._paper, g, scale, r);
     for (const s of inS) drawStrike(data, W, H, this._paper, s, scale, r);
     this.ctx.putImageData(this._img, 0, 0, r.x, r.y, r.w, r.h);
+    if (this.stamp && touches(r, stampBounds(scale))) {
+      this.ctx.save();
+      this.ctx.beginPath();
+      this.ctx.rect(r.x, r.y, r.w, r.h);
+      this.ctx.clip();
+      drawStampLayer(this.ctx, scale, this.stamp, this.meta?.id || this.meta?.fileNo || 'stamp');
+      this.ctx.restore();
+    }
     this._mark(r);
   }
 
@@ -1308,7 +1550,7 @@ export class PageSurface {
   }
 
   dispose() {
-    this._img = null; this._strikes = []; this._ghosts = [];
+    this._img = null; this._basePixels = null; this._strikes = []; this._ghosts = [];
     this.canvas.width = this.canvas.height = 1;
   }
 }

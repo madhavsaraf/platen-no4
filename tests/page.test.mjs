@@ -177,3 +177,19 @@ test('keyFor maps characters to physical keys', () => {
   assert.equal(keyFor('é').id, null);
   assert.ok(fingerWeight('q') < fingerWeight('f'));
 });
+
+test('journal metadata: formatFileNo, autoTitle, and Markdown headers', async () => {
+  const { formatFileNo, autoTitle } = await import('../js/page.js');
+  assert.equal(formatFileNo(1), '0001');
+  assert.equal(formatFileNo(42), '0042');
+  const p = newPage('aged', { template: 'dossier', fileNo: 7, tag: 'Dossier', stamp: 'secret' });
+  assert.equal(p.template, 'dossier');
+  assert.equal(p.stamp, 'secret');
+  assert.equal(autoTitle(p, 'Untitled'), 'Untitled');
+  typeLine(new Carriage({ row: 8 }), p, 'Midnight dispatch from Room 14');
+  assert.equal(autoTitle(p), 'Midnight dispatch from Room 14');
+  p.title = 'Case Notes';
+  p.created = Date.UTC(2026, 11, 23, 12);
+  const md = pageMarkdown(p, 3);
+  assert.match(md, /^## Case Notes \(Page 3\)\n\n\*23 December 2026 · File No\. 0007 · Dossier · \[SECRET\]\*/);
+});

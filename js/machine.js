@@ -21,6 +21,7 @@ export const COLORS = [
 ];
 export const TRIMS = [{ id: 'chrome', name: 'Chrome' }, { id: 'brass', name: 'Brass' }];
 export const KEYCAPS = [{ id: 'glass', name: 'Glass top' }, { id: 'black', name: 'Black' }, { id: 'ivory', name: 'Ivory' }];
+export const FINISHES = [{ id: 'crinkle', name: 'WWII crinkle' }, { id: 'gloss', name: 'Gloss enamel' }];
 
 // ---------------------------------------------------------------- geometry constants
 export const PAGE_W = 21.59;            // US Letter, cm
@@ -47,6 +48,8 @@ const COVER_FRONT = 2.55;                // front edge of the cover plate (z)
 const SLOT_W = 12.6;                     // the slot in the cover in front of the platen
 const SLOT_Z0 = PRINT.z - 1.3, SLOT_Z1 = PRINT.z + 3.9;
 const RIB_X = 5.35;                      // ribbon guide posts
+const SPOOL_X = 10.8;                    // visible twin ribbon spool centers
+const SPOOL_Z = -1.6;
 
 // Keyboard rows, front (0) to back (3). Keys are identified by the unshifted character they type.
 const ROWS = [
@@ -117,13 +120,29 @@ function canvasTex(w, h, draw, { srgb = true, repeat = false } = {}) {
   return t;
 }
 
-// fine orange-peel normal map for enamel (tileable value noise -> normals)
+function heightToNormal(h, N, strength) {
+  return canvasTex(N, N, (ctx) => {
+    const img = ctx.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const dx = h[y * N + (x + 1) % N] - h[y * N + (x - 1 + N) % N];
+      const dy = h[((y + 1) % N) * N + x] - h[((y - 1 + N) % N) * N + x];
+      let nx = -dx * strength, ny = -dy * strength, nz = 1;
+      const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+      const i = (y * N + x) * 4;
+      img.data[i] = (nx * 0.5 + 0.5) * 255; img.data[i + 1] = (ny * 0.5 + 0.5) * 255;
+      img.data[i + 2] = (nz * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }, { srgb: false, repeat: true });
+}
+
+// fine orange-peel normal map for gloss enamel (tileable value noise -> normals)
 function enamelNormal(seed = 7) {
   const N = 256;
   const h = new Float32Array(N * N);
   let s = seed;
   const rnd = () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296);
-  for (const [cells, amp] of [[16, 1], [32, 0.6], [64, 0.35]]) {
+  for (const [cells, amp] of [[16, 1], [32, 0.58], [64, 0.35], [128, 0.16]]) {
     const g = Array.from({ length: cells * cells }, rnd);
     const step = N / cells;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -136,19 +155,110 @@ function enamelNormal(seed = 7) {
       h[y * N + x] += (a + (b - a) * sy) * amp;
     }
   }
-  return canvasTex(N, N, (ctx) => {
+  const n = heightToNormal(h, N, 1.35);
+  n.repeat.set(3.5, 3.5);
+  const rough = canvasTex(N, N, (ctx) => {
     const img = ctx.createImageData(N, N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const dx = h[y * N + (x + 1) % N] - h[y * N + (x - 1 + N) % N];
-      const dy = h[((y + 1) % N) * N + x] - h[((y - 1 + N) % N) * N + x];
-      const k = 1.6;
-      let nx = -dx * k, ny = -dy * k, nz = 1;
-      const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-      const i = (y * N + x) * 4;
-      img.data[i] = (nx * 0.5 + 0.5) * 255; img.data[i + 1] = (ny * 0.5 + 0.5) * 255; img.data[i + 2] = (nz * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+    for (let i = 0; i < N * N; i++) {
+      const v = clamp(Math.round(78 + (h[i] - 1.0) * 32 + (rnd() - 0.5) * 14), 48, 145);
+      const k = i * 4;
+      img.data[k] = img.data[k + 1] = img.data[k + 2] = v; img.data[k + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
   }, { srgb: false, repeat: true });
+  rough.repeat.set(3.5, 3.5);
+  return { normal: n, rough };
+}
+
+// classic 1940s WWII wrinkle/crinkle lacquer baked onto Royal & Underwood portables
+function crinkleMaps(seed = 29) {
+  const N = 256;
+  const h = new Float32Array(N * N);
+  let s = seed;
+  const rnd = () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296);
+  for (const [cells, amp, ridge] of [[24, 0.55, false], [48, 0.85, true], [96, 0.72, true], [128, 0.42, false]]) {
+    const g = Array.from({ length: cells * cells }, rnd);
+    const step = N / cells;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const gx = x / step, gy = y / step, x0 = Math.floor(gx), y0 = Math.floor(gy);
+      const fx = gx - x0, fy = gy - y0;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const v = (i, j) => g[((j % cells) * cells) + (i % cells)];
+      const a = v(x0, y0) + (v(x0 + 1, y0) - v(x0, y0)) * sx;
+      const b = v(x0, y0 + 1) + (v(x0 + 1, y0 + 1) - v(x0, y0 + 1)) * sx;
+      const val = a + (b - a) * sy;
+      h[y * N + x] += (ridge ? 1 - Math.abs(val * 2 - 1) : val) * amp;
+    }
+  }
+  const n = heightToNormal(h, N, 5.2);
+  n.repeat.set(5.2, 5.2);
+  const rough = canvasTex(N, N, (ctx) => {
+    const img = ctx.createImageData(N, N);
+    for (let i = 0; i < N * N; i++) {
+      // ridge crests burnish slightly shinier than recessed wrinkle valleys
+      const rv = clamp(Math.round(182 - (h[i] - 1.2) * 58 + (rnd() - 0.5) * 18), 108, 225);
+      const k = i * 4;
+      img.data[k] = img.data[k + 1] = img.data[k + 2] = rv; img.data[k + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }, { srgb: false, repeat: true });
+  rough.repeat.set(5.2, 5.2);
+  return { normal: n, rough };
+}
+
+// fine anisotropic brushed steel/brass sheen for rods, levers, and bezel rings
+function brushedMetalMaps(seed = 51) {
+  const N = 256;
+  let s = seed;
+  const rnd = () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296);
+  const rowVals = Array.from({ length: N }, () => rnd());
+  const rough = canvasTex(N, N, (ctx) => {
+    const img = ctx.createImageData(N, N);
+    for (let y = 0; y < N; y++) {
+      const base = 74 + rowVals[y] * 48;
+      for (let x = 0; x < N; x++) {
+        const micro = (Math.sin(x * 0.08 + y * 0.7) * 6) + (rnd() - 0.5) * 12;
+        const v = clamp(Math.round(base + micro), 44, 150);
+        const k = (y * N + x) * 4;
+        img.data[k] = img.data[k + 1] = img.data[k + 2] = v; img.data[k + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, { srgb: false, repeat: true });
+  rough.repeat.set(2, 2);
+  const bump = canvasTex(N, N, (ctx) => {
+    const img = ctx.createImageData(N, N);
+    for (let y = 0; y < N; y++) {
+      const base = 112 + rowVals[y] * 32;
+      for (let x = 0; x < N; x++) {
+        const v = clamp(Math.round(base + (rnd() - 0.5) * 16), 70, 185);
+        const k = (y * N + x) * 4;
+        img.data[k] = img.data[k + 1] = img.data[k + 2] = v; img.data[k + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, { srgb: false, repeat: true });
+  bump.repeat.set(2, 2);
+  return { rough, bump };
+}
+
+// fine matte elastomer rubber platen with subtle paper-tracking striations
+function rubberMaps(seed = 67) {
+  const N = 256;
+  let s = seed;
+  const rnd = () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296);
+  const band = Array.from({ length: N }, () => (rnd() - 0.5) * 26);
+  const bump = canvasTex(N, N, (ctx) => {
+    const img = ctx.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const v = clamp(Math.round(128 + band[x] + (rnd() - 0.5) * 34), 60, 200);
+      const k = (y * N + x) * 4;
+      img.data[k] = img.data[k + 1] = img.data[k + 2] = v; img.data[k + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }, { srgb: false, repeat: true });
+  bump.repeat.set(6, 2);
+  return { bump };
 }
 
 // ---------------------------------------------------------------- the machine
@@ -165,6 +275,7 @@ export class Machine {
     this.colorId = 'hunter';
     this.trimId = null;
     this.keycapId = 'glass';
+    this.finishId = 'crinkle';
     this.col = 40;                  // carriage column (float)
     this.paperY = 6;                // row at the print point (float)
     this.paperState = 'in';         // 'in' | 'out'
@@ -178,30 +289,65 @@ export class Machine {
     this._carriage();
     this._ribbon();
     this._paper();
+    this.setFinish(this.finishId);
     this.setColor('hunter');
     this._applyCarriage();
   }
 
   // ------------------------------------------------------------ materials
   _materials() {
-    this.enamelNormal = enamelNormal();
-    this.enamelNormal.repeat.set(3, 3);
+    this.glossMaps = enamelNormal();
+    this.crinkleMaps = crinkleMaps();
+    this.brushed = brushedMetalMaps();
+    this.rubberTex = rubberMaps();
     this.mat = {
       enamel: new THREE.MeshPhysicalMaterial({
-        color: '#29473a', roughness: 0.5, metalness: 0.0, clearcoat: 0.7, clearcoatRoughness: 0.24,
-        envMapIntensity: 0.9,
+        color: '#253c30', roughness: 0.72, metalness: 0.08, clearcoat: 0.28, clearcoatRoughness: 0.42,
+        normalMap: this.crinkleMaps.normal, normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: this.crinkleMaps.rough, envMapIntensity: 1.05,
       }),
-      enamelDark: new THREE.MeshPhysicalMaterial({ color: '#1d1a17', roughness: 0.55, clearcoat: 0.6, clearcoatRoughness: 0.3 }),
-      satin: new THREE.MeshStandardMaterial({ color: '#29473a', roughness: 0.7, metalness: 0 }),
-      chrome: new THREE.MeshStandardMaterial({ color: '#d6d1c7', metalness: 1.0, roughness: 0.3 }),
-      trim: new THREE.MeshStandardMaterial({ color: '#d6d1c7', metalness: 1.0, roughness: 0.3 }),
-      steel: new THREE.MeshStandardMaterial({ color: '#9d9890', metalness: 1.0, roughness: 0.42 }),
-      darkSteel: new THREE.MeshStandardMaterial({ color: '#4a4846', metalness: 0.9, roughness: 0.45 }),
-      rubber: new THREE.MeshPhysicalMaterial({ color: '#181615', roughness: 0.78, sheen: 0.3, sheenColor: '#3a3633', sheenRoughness: 0.7 }),
-      bakelite: new THREE.MeshPhysicalMaterial({ color: '#1a1512', roughness: 0.42, clearcoat: 0.6, clearcoatRoughness: 0.3 }),
-      interior: new THREE.MeshStandardMaterial({ color: '#1f1b17', roughness: 0.85, metalness: 0.2 }),
-      felt: new THREE.MeshStandardMaterial({ color: '#3b2a22', roughness: 1.0 }),
-      ribbonInk: new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide }),
+      enamelDark: new THREE.MeshPhysicalMaterial({
+        color: '#1b1815', roughness: 0.58, metalness: 0.12, clearcoat: 0.45, clearcoatRoughness: 0.34,
+        normalMap: this.crinkleMaps.normal, normalScale: new THREE.Vector2(0.6, 0.6),
+      }),
+      satin: new THREE.MeshStandardMaterial({
+        color: '#253c30', roughness: 0.62, metalness: 0.12,
+        normalMap: this.crinkleMaps.normal, normalScale: new THREE.Vector2(0.32, 0.32),
+      }),
+      chrome: new THREE.MeshStandardMaterial({
+        color: '#dcd7ce', metalness: 1.0, roughness: 0.26,
+        roughnessMap: this.brushed.rough, bumpMap: this.brushed.bump, bumpScale: 0.004, envMapIntensity: 1.25,
+      }),
+      trim: new THREE.MeshStandardMaterial({
+        color: '#cfa968', metalness: 0.96, roughness: 0.32,
+        roughnessMap: this.brushed.rough, bumpMap: this.brushed.bump, bumpScale: 0.006, envMapIntensity: 1.2,
+      }),
+      steel: new THREE.MeshStandardMaterial({
+        color: '#a8a299', metalness: 0.98, roughness: 0.38,
+        roughnessMap: this.brushed.rough, bumpMap: this.brushed.bump, bumpScale: 0.008,
+      }),
+      darkSteel: new THREE.MeshStandardMaterial({
+        color: '#3f3d3b', metalness: 0.9, roughness: 0.44,
+        roughnessMap: this.brushed.rough, bumpMap: this.brushed.bump, bumpScale: 0.008,
+      }),
+      brass: new THREE.MeshStandardMaterial({
+        color: '#c29b59', metalness: 0.95, roughness: 0.34,
+        roughnessMap: this.brushed.rough, bumpMap: this.brushed.bump, bumpScale: 0.005,
+      }),
+      rubber: new THREE.MeshPhysicalMaterial({
+        color: '#171514', roughness: 0.86, sheen: 0.28, sheenColor: '#3a3633', sheenRoughness: 0.72,
+        bumpMap: this.rubberTex.bump, bumpScale: 0.014,
+      }),
+      bakelite: new THREE.MeshPhysicalMaterial({
+        color: '#16110e', roughness: 0.34, clearcoat: 0.78, clearcoatRoughness: 0.22, envMapIntensity: 1.15,
+      }),
+      interior: new THREE.MeshStandardMaterial({ color: '#14110e', roughness: 0.92, metalness: 0.15 }),
+      felt: new THREE.MeshStandardMaterial({ color: '#3e291f', roughness: 1.0 }),
+      ribbonInk: new THREE.MeshStandardMaterial({ roughness: 0.88, side: THREE.DoubleSide }),
+      glassLens: new THREE.MeshPhysicalMaterial({
+        color: '#fffdf7', roughness: 0.04, metalness: 0.0, transparent: true, opacity: 0.22,
+        clearcoat: 1.0, clearcoatRoughness: 0.02, reflectivity: 1.0, envMapIntensity: 1.8, depthWrite: false,
+      }),
       plastic: new THREE.MeshPhysicalMaterial({
         color: '#ffffff', roughness: 0.08, transmission: 0, transparent: true, opacity: 1, clearcoat: 1,
         side: THREE.DoubleSide, depthWrite: false,
@@ -236,75 +382,127 @@ export class Machine {
     this._fixUV(g, 0.06);
     this.body = this._mesh(g, this.mat.enamel);
 
-    // top cover: a closed plate (ribbon spools live underneath) with a slim slot in front of the
-    // platen where the type guide and ribbon show and the typebars come up to strike
+    // top cover: a closed plate with a slim slot in front of the platen AND twin recessed circular
+    // spool openings so the vintage brass ribbon spools show and spin as you type!
     const cz0 = COVER_FRONT, cz1 = -14.0, cw = W / 2 - 0.35, CB = 0.35;
     const cover = roundedPolyShape([[-cw, cz0, 2.2], [cw, cz0, 2.2], [cw, cz1, 1.6], [-cw, cz1, 1.6]], 1.6);
     const hole = roundedPolyShape([[-SLOT_W / 2, SLOT_Z0], [SLOT_W / 2, SLOT_Z0], [SLOT_W / 2, SLOT_Z1], [-SLOT_W / 2, SLOT_Z1]], 1.1);
     cover.holes.push(hole);
+    for (const side of [-1, 1]) {
+      const spoolHole = new THREE.Path();
+      spoolHole.absarc(side * SPOOL_X, SPOOL_Z, 3.05, 0, Math.PI * 2, true);
+      cover.holes.push(spoolHole);
+    }
     const thick = COVER_Y - BODY_TOP + 0.3;
-    const cg = new THREE.ExtrudeGeometry(cover, { depth: thick - 2 * CB, bevelEnabled: true, bevelThickness: CB, bevelSize: CB, bevelSegments: 5, curveSegments: 28 });
+    const cg = new THREE.ExtrudeGeometry(cover, { depth: thick - 2 * CB, bevelEnabled: true, bevelThickness: CB, bevelSize: CB, bevelSegments: 5, curveSegments: 32 });
     cg.rotateX(Math.PI / 2);          // shape (x, y, e) -> world (x, -e, y)
     cg.translate(0, COVER_Y - CB, 0);
     cg.computeVertexNormals();
     this._fixUV(cg, 0.06, 'xz');
     this.cover = this._mesh(cg, this.mat.enamel);
 
+    // crisp stamped brass/chrome bezels framing the typebar slot and twin spool wells
+    const slotBezelPts = roundedPolyShape([
+      [-SLOT_W / 2 - 0.25, SLOT_Z0 - 0.25], [SLOT_W / 2 + 0.25, SLOT_Z0 - 0.25],
+      [SLOT_W / 2 + 0.25, SLOT_Z1 + 0.25], [-SLOT_W / 2 - 0.25, SLOT_Z1 + 0.25],
+    ], 1.25).getPoints(36).map(p => new THREE.Vector3(p.x, COVER_Y + 0.02, p.y));
+    this._mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(slotBezelPts, true), 64, 0.11, 10, true), this.mat.trim);
+    for (const side of [-1, 1]) {
+      const bezel = this._mesh(new THREE.TorusGeometry(3.22, 0.14, 12, 48), this.mat.trim);
+      bezel.rotation.x = Math.PI / 2;
+      bezel.position.set(side * SPOOL_X, COVER_Y + 0.02, SPOOL_Z);
+      // dark cylindrical spool cavity liner
+      const liner = new THREE.Mesh(new THREE.CylinderGeometry(3.05, 3.05, 2.3, 40, 1, true),
+        new THREE.MeshStandardMaterial({ color: '#110e0b', roughness: 0.96, side: THREE.BackSide }));
+      liner.position.set(side * SPOOL_X, COVER_Y - 1.15, SPOOL_Z);
+      this.group.add(liner);
+      const floor = new THREE.Mesh(new THREE.CircleGeometry(3.05, 32), this.mat.interior);
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.set(side * SPOOL_X, COVER_Y - 2.25, SPOOL_Z);
+      this.group.add(floor);
+    }
+
+    // double chrome/brass side pinstripe trim mouldings along the chassis flanks
+    for (const side of [-1, 1]) {
+      for (const dy of [0, -0.45]) {
+        const sbar = this._mesh(new RoundedBoxGeometry(0.14, 0.14, 24.5, 2, 0.05), this.mat.trim);
+        sbar.position.set(side * (W / 2 + 0.04), 2.55 + dy, -0.1);
+      }
+      // small brass hinge rivet detail near the front corners of the top cover
+      for (const rz of [COVER_FRONT - 1.1, -12.6]) {
+        const riv = this._mesh(new THREE.SphereGeometry(0.14, 12, 8), this.mat.trim);
+        riv.scale.set(1, 0.45, 1);
+        riv.position.set(side * (cw - 0.8), COVER_Y + 0.03, rz);
+      }
+    }
+    // front lip metallic protective trim bar
+    const fTrim = this._mesh(new RoundedBoxGeometry(W - 3.6, 0.14, 0.18, 2, 0.05), this.mat.trim);
+    fTrim.position.set(0, 2.05, 14.66);
+
     // the dark well under the slot (inside faces of a box)
     const ih = COVER_Y - BODY_TOP + 0.6;
     const well = new THREE.Mesh(new THREE.BoxGeometry(SLOT_W - 2 * CB - 0.1, ih, SLOT_Z1 - SLOT_Z0 - 2 * CB - 0.1),
-      new THREE.MeshStandardMaterial({ color: '#15110e', roughness: 0.95, side: THREE.BackSide }));
+      new THREE.MeshStandardMaterial({ color: '#110d0a', roughness: 0.96, side: THREE.BackSide }));
     well.position.set(0, BODY_TOP + ih / 2 - 0.25, (SLOT_Z0 + SLOT_Z1) / 2);
     well.receiveShadow = true;
     this.group.add(well);
 
-    // keyboard comb: dark slots the key levers come out of
+    // keyboard comb: dark recessed slots the key levers come out of, flush with the sloped deck
+    const deckTilt = Math.atan((BODY_TOP - 3.75) / (13.4 - BODY_TOP_Z));
     for (let r = 0; r < 4; r++) {
       const z = rowZ(r) - 0.05;
-      const comb = new THREE.Mesh(new RoundedBoxGeometry(27.6, 0.5, 0.9, 2, 0.2), this.mat.interior);
-      comb.position.set(0.2, deckY(z) + 0.12, z);
-      comb.rotation.x = -Math.atan((BODY_TOP - 3.75) / (13.4 - BODY_TOP_Z));
+      const comb = new THREE.Mesh(new RoundedBoxGeometry(27.8, 0.56, 0.94, 2, 0.2), this.mat.interior);
+      comb.position.set(0.2, deckY(z) + 0.05, z);
+      comb.rotation.x = deckTilt;
       comb.receiveShadow = true;
       this.group.add(comb);
     }
 
     // carriage rail behind the platen
-    const rail = this._mesh(new THREE.CylinderGeometry(0.32, 0.32, 33, 16), this.mat.steel);
+    const rail = this._mesh(new THREE.CylinderGeometry(0.32, 0.32, 33, 18), this.mat.steel);
     rail.rotation.z = Math.PI / 2;
     rail.position.set(0, COVER_Y + 0.55, PLATEN_Z - 3.1);
     const rail2 = this._mesh(new THREE.BoxGeometry(32, 0.5, 1.2), this.mat.darkSteel);
     rail2.position.set(0, COVER_Y + 0.2, PLATEN_Z - 2.0);
 
-    // feet
+    // feet: stepped rubber pads with thin brass collars
     for (const [x, z] of [[-13.5, 12.5], [13.5, 12.5], [-13.5, -12.8], [13.5, -12.8]]) {
-      const f = this._mesh(new THREE.CylinderGeometry(1.1, 1.25, 0.9, 20), this.mat.rubber);
+      const f = this._mesh(new THREE.CylinderGeometry(1.12, 1.32, 0.9, 24), this.mat.rubber);
       f.position.set(x, 0.45, z);
+      const fc = this._mesh(new THREE.CylinderGeometry(1.18, 1.18, 0.16, 24), this.mat.brass);
+      fc.position.set(x, 0.85, z);
     }
 
-    // name on the front wall of the cover, right behind the number row
-    this.decalMat = new THREE.MeshPhysicalMaterial({ transparent: true, roughness: 0.25, metalness: 0.9, clearcoat: 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-    // a slanted name rail along the front edge of the cover, tilted toward the typist
+    // name on the slanted front rail of the cover, framed like a riveted vintage badge
+    this.decalMat = new THREE.MeshPhysicalMaterial({ transparent: true, roughness: 0.24, metalness: 0.88, clearcoat: 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     const tilt = -0.95;
-    const railM = this._mesh(new RoundedBoxGeometry(23.5, 1.8, 0.6, 3, 0.26), this.mat.enamel);
-    railM.position.set(0, COVER_Y + 0.2, COVER_FRONT + 0.15);
+    const railM = this._mesh(new RoundedBoxGeometry(23.8, 1.9, 0.62, 3, 0.26), this.mat.enamel);
+    railM.position.set(0, COVER_Y + 0.22, COVER_FRONT + 0.16);
     railM.rotation.x = tilt;
     const n = new THREE.Vector3(0, -Math.sin(tilt), Math.cos(tilt));
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 1.35), this.decalMat);
-    plate.position.copy(railM.position).addScaledVector(n, 0.31);
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 1.55), this.decalMat);
+    plate.position.copy(railM.position).addScaledVector(n, 0.32);
     plate.rotation.x = tilt;
     this.group.add(plate);
     this.namePlate = plate;
-    // thin trim lines either side of the name
+    // double pinstripe trim lines + tiny rivet dots flanking the nameplate
     for (const side of [-1, 1]) {
-      const t = this._mesh(new THREE.BoxGeometry(6.2, 0.07, 0.04), this.mat.trim);
-      t.position.copy(railM.position).addScaledVector(n, 0.31);
-      t.position.x = side * 7.6;
-      t.rotation.x = tilt;
+      for (const dy of [-0.08, 0.12]) {
+        const t = this._mesh(new THREE.BoxGeometry(5.6, dy > 0 ? 0.06 : 0.04, 0.04), this.mat.trim);
+        t.position.copy(railM.position).addScaledVector(n, 0.32);
+        t.position.x = side * 7.9;
+        t.position.y += dy * Math.cos(tilt);
+        t.position.z += dy * Math.sin(tilt);
+        t.rotation.x = tilt;
+      }
+      const pin = this._mesh(new THREE.SphereGeometry(0.09, 10, 8), this.mat.trim);
+      pin.position.copy(railM.position).addScaledVector(n, 0.32);
+      pin.position.x = side * 11.2;
     }
   }
 
   _fixUV(g, k, plane = 'zy') {
-    // planar UVs in cm so the enamel normal map has a constant scale
+    // planar UVs in cm so the enamel/crinkle normal map has a constant scale
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -316,16 +514,20 @@ export class Machine {
 
   _decalTexture() {
     const c = COLORS.find(c => c.id === this.colorId);
-    return canvasTex(1024, 164, (ctx, w, h) => {
+    const gold = c.decal === '#d8b56a' || c.decal === '#e0c27e' ? '#f0d48d' : c.decal;
+    return canvasTex(1024, 180, (ctx, w, h) => {
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = c.decal;
-      ctx.font = 'italic 600 128px "Cormorant Garamond", Georgia, serif';
+      ctx.fillStyle = gold;
+      ctx.font = 'italic 600 120px "Cormorant Garamond", Georgia, serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 2;
-      ctx.fillText('Platen', w / 2, h / 2 + 6);
+      ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 2;
+      ctx.fillText('Platen', w / 2, h / 2 - 14);
       ctx.shadowColor = 'transparent';
-      ctx.fillRect(w / 2 - 330, h / 2 + 4, 120, 3);
-      ctx.fillRect(w / 2 + 210, h / 2 + 4, 120, 3);
+      ctx.font = '700 24px "Courier Prime", Georgia, serif';
+      ctx.fillStyle = gold;
+      ctx.fillText('NO. 4  ·  PORTABLE', w / 2, h / 2 + 52);
+      ctx.fillRect(w / 2 - 365, h / 2 - 10, 134, 4);
+      ctx.fillRect(w / 2 + 231, h / 2 - 10, 134, 4);
     });
   }
 
@@ -359,9 +561,13 @@ export class Machine {
       skirt: new THREE.MeshPhysicalMaterial({ color: '#111', roughness: 0.4, clearcoat: 0.7 }),
       stem: this.mat.darkSteel,
     };
-    const ringGeo = new THREE.TorusGeometry(0.74, 0.1, 10, 40);
-    const skirtGeo = new THREE.CylinderGeometry(0.73, 0.7, 0.32, 40, 1);
-    const stemGeo = new THREE.CylinderGeometry(0.11, 0.11, 2.6, 8);
+    const ringGeo = new THREE.TorusGeometry(0.74, 0.1, 12, 42);
+    const skirtGeo = new THREE.CylinderGeometry(0.73, 0.7, 0.32, 42, 1);
+    const stemGeo = new THREE.CylinderGeometry(0.11, 0.11, 2.6, 10);
+    // subtle convex glass lens sitting just above the legend insert
+    const lensGeo = new THREE.SphereGeometry(1.18, 28, 10, 0, Math.PI * 2, 0, 0.56);
+    lensGeo.scale(0.69 / Math.sin(0.56) * 0.53, 0.22, 0.69 / Math.sin(0.56) * 0.53);
+    this.glassLenses = [];
 
     for (const s of specs) {
       const pivot = new THREE.Group();
@@ -371,7 +577,7 @@ export class Machine {
       this.keyGroup.add(pivot);
       const sx = s.w;     // wide keys are ovals
       // cap face with legend
-      const face = new THREE.CircleGeometry(0.69, 40);
+      const face = new THREE.CircleGeometry(0.69, 42);
       face.rotateX(-Math.PI / 2);
       const cell = this.legendIndex.get(s.id);
       const cu = (cell % atlasCells) / atlasCells, cv = 1 - (Math.floor(cell / atlasCells) + 1) / atlasCells;
@@ -382,10 +588,17 @@ export class Machine {
         uv.setXY(i, cu + u / atlasCells, cv + v / atlasCells);
       }
       const faceM = new THREE.Mesh(face, this.keyMats.cap);
-      faceM.position.y = 0.17;
+      faceM.position.y = 0.165;
       faceM.scale.x = sx;
       faceM.receiveShadow = true;
       pivot.add(faceM);
+      // domed glass glint (only visible in glass-top keycap mode)
+      const lens = new THREE.Mesh(lensGeo, this.mat.glassLens);
+      lens.position.y = -0.025;
+      lens.scale.x = sx;
+      lens.renderOrder = 2;
+      pivot.add(lens);
+      this.glassLenses.push(lens);
       const ring = new THREE.Mesh(ringGeo, this.keyMats.ring);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.17;
@@ -401,21 +614,28 @@ export class Machine {
       stem.rotation.x = -KEY_TILT * 0.6;
       stem.castShadow = true;
       pivot.add(stem);
-      faceM.userData.key = s.id; ring.userData.key = s.id; skirt.userData.key = s.id;
+      faceM.userData.key = s.id; ring.userData.key = s.id; skirt.userData.key = s.id; lens.userData.key = s.id;
       this.pickables.push(faceM, skirt);
       this.keys.set(s.id, { obj: pivot, restY: y, press: 0 });
     }
 
-    // space bar: chrome bar on two arms
+    // space bar: vintage contoured bakelite bar with brass/chrome end collars on twin steel arms
     const sb = new THREE.Group();
     sb.position.set(-0.6, deckY(13.0) + 1.05, 13.05);
     this.keyGroup.add(sb);
-    const bar = new THREE.Mesh(new RoundedBoxGeometry(14.5, 0.55, 1.15, 3, 0.26), this.keyMats.ring);
+    const bar = new THREE.Mesh(new RoundedBoxGeometry(14.5, 0.56, 1.22, 4, 0.24), this.mat.bakelite);
     bar.castShadow = true; bar.receiveShadow = true;
     bar.userData.key = 'space';
     sb.add(bar);
+    // subtle metallic inlay strip along front bevel + end collars
+    const inlay = this._mesh(new RoundedBoxGeometry(13.2, 0.08, 0.08, 2, 0.03), this.keyMats.ring, sb);
+    inlay.position.set(0, 0.26, 0.42);
+    for (const ax of [-7.0, 7.0]) {
+      const cap = this._mesh(new RoundedBoxGeometry(0.42, 0.52, 1.16, 2, 0.16), this.keyMats.ring, sb);
+      cap.position.set(ax, 0, 0);
+    }
     for (const ax of [-5.2, 5.2]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.25, 3.2), this.mat.darkSteel);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 3.2), this.mat.darkSteel);
       arm.position.set(ax, -0.45, -1.6);
       arm.rotation.x = -0.32;
       sb.add(arm);
@@ -428,8 +648,8 @@ export class Machine {
   _legendAtlas() {
     const style = this.keycapId;
     const cells = this.atlasCells, C = 128;
-    const bg = style === 'black' ? '#151311' : style === 'ivory' ? '#efe6d0' : '#f2ead8';
-    const ink = style === 'black' ? '#efe7d4' : '#1b1714';
+    const bg = style === 'black' ? '#141210' : style === 'ivory' ? '#ede2c9' : '#efe5cc';
+    const ink = style === 'black' ? '#ece2cb' : '#1b1612';
     const tex = canvasTex(cells * C, cells * C, (ctx) => {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, cells * C, cells * C);
@@ -437,26 +657,33 @@ export class Machine {
         const i = this.legendIndex.get(s.id);
         const cx = (i % cells) * C + C / 2, cy = Math.floor(i / cells) * C + C / 2;
         if (style === 'glass') {
-          // paper insert under glass: faint inner ring
-          ctx.strokeStyle = 'rgba(60,40,20,0.25)';
-          ctx.lineWidth = 2;
+          // slightly aged paper insert under glass with faint warm edge darkening & patina
+          const warmShift = ((i * 37) % 11) - 5;
+          const rg = ctx.createRadialGradient(cx, cy - 8, 10, cx, cy, C * 0.48);
+          rg.addColorStop(0, `rgb(${244 + warmShift}, ${236 + warmShift}, ${214 + warmShift})`);
+          rg.addColorStop(0.76, `rgb(${232 + warmShift}, ${219 + warmShift}, ${190 + warmShift})`);
+          rg.addColorStop(1, `rgb(${182 + warmShift}, ${160 + warmShift}, ${124 + warmShift})`);
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.arc(cx, cy, C * 0.49, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(70,48,24,0.32)';
+          ctx.lineWidth = 2.5;
           ctx.beginPath(); ctx.arc(cx, cy, C * 0.43, 0, Math.PI * 2); ctx.stroke();
         }
         ctx.fillStyle = ink;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         const label = s.label;
         if (label.length === 1 && /[a-z]/.test(label)) {
-          ctx.font = '700 64px "Courier Prime", "Courier New", monospace';
+          ctx.font = '700 62px "Courier Prime", "Courier New", monospace';
           ctx.fillText(label.toUpperCase(), cx, cy + 4);
         } else if (label.length === 1) {
           const up = SHIFTED[label] ?? '';
-          ctx.font = '700 46px "Courier Prime", "Courier New", monospace';
+          ctx.font = '700 44px "Courier Prime", "Courier New", monospace';
           if (up && up !== label) {
             ctx.fillText(up, cx, cy - 20);
             ctx.fillText(label, cx, cy + 24);
           } else ctx.fillText(label, cx, cy + 4);
         } else {
-          ctx.font = `700 ${label.length > 4 ? 22 : 26}px "Courier Prime", "Courier New", monospace`;
+          ctx.font = `700 ${label.length > 4 ? 22 : 25}px "Courier Prime", "Courier New", monospace`;
           ctx.fillText(label, cx, cy + 2);
         }
       }
@@ -464,11 +691,15 @@ export class Machine {
     if (this.keyMats.cap.map) this.keyMats.cap.map.dispose();
     this.keyMats.cap.map = tex;
     this.keyMats.cap.color.set('#ffffff');
-    this.keyMats.cap.roughness = style === 'glass' ? 0.5 : 0.3;
-    this.keyMats.cap.clearcoat = style === 'glass' ? 1 : 0.8;
-    this.keyMats.cap.clearcoatRoughness = style === 'glass' ? 0.03 : 0.12;
+    this.keyMats.cap.roughness = style === 'glass' ? 0.55 : 0.28;
+    this.keyMats.cap.clearcoat = style === 'glass' ? 0.85 : 0.85;
+    this.keyMats.cap.clearcoatRoughness = style === 'glass' ? 0.06 : 0.14;
     this.keyMats.cap.needsUpdate = true;
-    this.keyMats.skirt.color.set(style === 'ivory' ? '#e3d8bf' : '#121110');
+    this.keyMats.skirt.color.set(style === 'ivory' ? '#dfd3b7' : '#12100e');
+    if (this.glassLenses) {
+      const showLens = style === 'glass';
+      for (const l of this.glassLenses) l.visible = showLens;
+    }
   }
 
   // ------------------------------------------------------------ typebar basket
@@ -504,38 +735,57 @@ export class Machine {
       const k = this.keys.get(id);
       if (k) k.bar = bar;
     });
-    // segment arc (slotted block the bars pivot in) and the felt type rest
-    const seg = this._mesh(new THREE.TorusGeometry(SEG_R, 0.45, 10, 64, 2 * span + 0.2), this.mat.darkSteel);
+    // segment arc (slotted machined block the bars pivot in) + radial divider combs + felt type rest
+    const seg = this._mesh(new THREE.TorusGeometry(SEG_R, 0.45, 12, 64, 2 * span + 0.2), this.mat.darkSteel);
     seg.rotation.x = Math.PI / 2;
     seg.rotation.z = Math.PI / 2 - span - 0.1;
     seg.position.set(0, SEG_Y - 0.15, PRINT.z);
-    seg.scale.z = 0.6;
-    const rest = this._mesh(new THREE.TorusGeometry(SEG_R + BAR_L * Math.cos(BAR_REST) - 0.35, 0.3, 8, 64, 2 * span + 0.3), this.mat.felt);
+    seg.scale.z = 0.62;
+    // radial dark comb fins between bars for authentic machined depth
+    const finGeo = new THREE.BoxGeometry(0.06, 0.68, 0.72);
+    for (let i = 0; i <= n; i++) {
+      const th = -span + (2 * span * (i - 0.5)) / (n - 1);
+      const fin = new THREE.Mesh(finGeo, this.mat.interior);
+      fin.position.set(SEG_R * Math.sin(th), SEG_Y + 0.08, PRINT.z + SEG_R * Math.cos(th));
+      fin.rotation.y = th;
+      this.basket.add(fin);
+    }
+    const rest = this._mesh(new THREE.TorusGeometry(SEG_R + BAR_L * Math.cos(BAR_REST) - 0.35, 0.32, 10, 64, 2 * span + 0.3), this.mat.felt);
     rest.rotation.x = Math.PI / 2;
     rest.rotation.z = Math.PI / 2 - span - 0.15;
     rest.position.set(0, SEG_Y - BAR_L * Math.sin(BAR_REST) - 0.3, PRINT.z);
+    // polished brass retainer wire holding the felt rest
+    const restWire = this._mesh(new THREE.TorusGeometry(SEG_R + BAR_L * Math.cos(BAR_REST) - 0.18, 0.07, 8, 48, 2 * span + 0.25), this.mat.brass);
+    restWire.rotation.x = Math.PI / 2;
+    restWire.rotation.z = Math.PI / 2 - span - 0.12;
+    restWire.position.set(0, SEG_Y - BAR_L * Math.sin(BAR_REST) - 0.22, PRINT.z);
 
-    // type guide: the chrome fork right under the print point + clear card holder with marks
-    const guide = this._mesh(new RoundedBoxGeometry(1.6, 0.9, 0.25, 2, 0.08), this.mat.chrome);
+    // type guide: the chrome fork right under the print point + clear card holder with marks + brass screws
+    const guide = this._mesh(new RoundedBoxGeometry(1.6, 0.92, 0.25, 2, 0.08), this.mat.chrome);
     guide.position.set(0, PRINT.y - 1.45, PRINT.z + 0.55);
     guide.rotation.x = -0.2;
+    for (const sx of [-0.52, 0.52]) {
+      const sc = this._mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 12), this.mat.brass);
+      sc.rotation.x = Math.PI / 2 - 0.2;
+      sc.position.set(sx, PRINT.y - 1.55, PRINT.z + 0.7);
+    }
     const ch = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 1.5), new THREE.MeshPhysicalMaterial({
       map: canvasTex(540, 150, (ctx, w, h) => {
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = 'rgba(235,240,245,0.10)';
+        ctx.fillStyle = 'rgba(235,240,245,0.12)';
         ctx.beginPath(); ctx.roundRect(2, 2, w - 4, h - 4, 18); ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 3; ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.42)'; ctx.lineWidth = 3; ctx.stroke();
         // window slot showing the print line
         ctx.clearRect(60, 38, w - 120, 44);
-        ctx.strokeStyle = 'rgba(40,40,40,0.45)'; ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(40,40,40,0.5)'; ctx.lineWidth = 2;
         ctx.strokeRect(60, 38, w - 120, 44);
         ctx.fillStyle = '#b3261e';
         ctx.fillRect(w / 2 - 1.5, 92, 3, 30);
         ctx.beginPath(); ctx.moveTo(w / 2 - 9, 122); ctx.lineTo(w / 2 + 9, 122); ctx.lineTo(w / 2, 108); ctx.fill();
-        ctx.fillStyle = 'rgba(30,30,30,0.5)';
+        ctx.fillStyle = 'rgba(30,30,30,0.55)';
         for (let i = -9; i <= 9; i++) if (i) ctx.fillRect(w / 2 + i * 25.4 - 0.75, 92, 1.5, i % 5 ? 10 : 18);
       }),
-      transparent: true, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, depthWrite: false, side: THREE.DoubleSide,
+      transparent: true, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04, depthWrite: false, side: THREE.DoubleSide,
     }));
     const a = BETA - 0.02;
     ch.position.set(0, PLATEN_Y + (PAPER_R + 0.07) * Math.sin(a) - 0.12, PLATEN_Z + (PAPER_R + 0.07) * Math.cos(a));
@@ -643,6 +893,41 @@ export class Machine {
       arm.position.set(side * (PLATEN_LEN / 2 - 0.4), (bailY + PLATEN_Y) / 2 + 0.2, (bailZ + PLATEN_Z) / 2 + 0.2);
       arm.rotation.x = Math.atan2(bailY - PLATEN_Y, bailZ - PLATEN_Z) * -1 + Math.PI;
     }
+    // paper bail rollers: subtle brass axle pins
+    for (const x of [-5.5, 5.5]) {
+      const pin = this._mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.46, 14), this.mat.brass, c);
+      pin.rotation.z = Math.PI / 2;
+      pin.position.set(x, bailY - bq.ny * 0.2, bailZ - bq.nz * 0.2);
+    }
+    // delicate chrome wire paper-support arm rising modestly behind the paper table
+    const supPts = [
+      new THREE.Vector3(-4.2, PLATEN_Y + 3.0, PLATEN_Z - 3.6),
+      new THREE.Vector3(-3.8, PLATEN_Y + 6.3, PLATEN_Z - 5.2),
+      new THREE.Vector3(0, PLATEN_Y + 6.8, PLATEN_Z - 5.45),
+      new THREE.Vector3(3.8, PLATEN_Y + 6.3, PLATEN_Z - 5.2),
+      new THREE.Vector3(4.2, PLATEN_Y + 3.0, PLATEN_Z - 3.6),
+    ];
+    this._mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(supPts), 36, 0.11, 8, false), this.mat.chrome, c);
+
+    // paper release lever (right carriage end frame)
+    const rel = new THREE.Group();
+    rel.position.set(PLATEN_LEN / 2 + 1.0, PLATEN_Y + 1.15, PLATEN_Z - 0.8);
+    c.add(rel);
+    const relCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.7, 0.9, 0.8), new THREE.Vector3(0.5, 1.3, 2.2),
+    ]);
+    this._mesh(new THREE.TubeGeometry(relCurve, 18, 0.14, 8, false), this.mat.chrome, rel);
+    const relTip = this._mesh(new RoundedBoxGeometry(0.8, 0.22, 1.2, 2, 0.08), this.mat.trim, rel);
+    relTip.position.set(0.5, 1.35, 2.55);
+
+    // line-space selector lever (left carriage end frame; tilts based on 1 / 1.5 / 2 spacing)
+    this.spaceLever = new THREE.Group();
+    this.spaceLever.position.set(-(PLATEN_LEN / 2 + 0.35), PLATEN_Y + 1.55, PLATEN_Z + 1.2);
+    c.add(this.spaceLever);
+    const slBar = this._mesh(new RoundedBoxGeometry(0.24, 0.28, 1.9, 2, 0.08), this.mat.chrome, this.spaceLever);
+    slBar.position.set(0, 0.08, 0.8);
+    const slKnob = this._mesh(new THREE.SphereGeometry(0.28, 16, 12), this.mat.bakelite, this.spaceLever);
+    slKnob.position.set(0, 0.14, 1.75);
 
     // front scale strip (moves with the carriage)
     const sc = new THREE.Mesh(new THREE.PlaneGeometry(PLATEN_LEN - 2, 0.75), new THREE.MeshStandardMaterial({
@@ -703,13 +988,46 @@ export class Machine {
 
   // ------------------------------------------------------------ ribbon + spools
   _ribbon() {
-    // the spools sit under the closed cover; only the band across the slot shows
+    // visible twin spoked vintage ribbon spools rotating in the recessed deck wells
     this.spools = [];
+    this.spoolCoilMat = new THREE.MeshStandardMaterial({ color: '#1b1918', roughness: 0.92, metalness: 0.05 });
     for (const side of [-1, 1]) {
       const post = this._mesh(new THREE.CylinderGeometry(0.13, 0.13, 3.0, 12), this.mat.chrome);
       post.position.set(side * RIB_X, COVER_Y + 0.55, PRINT.z + 0.02);
       const cap = this._mesh(new THREE.SphereGeometry(0.2, 16, 10), this.mat.chrome);
       cap.position.set(side * RIB_X, COVER_Y + 2.05, PRINT.z + 0.02);
+
+      // physical spinning spool seated inside the cover well
+      const spGroup = new THREE.Group();
+      spGroup.position.set(side * SPOOL_X, COVER_Y - 0.85, SPOOL_Z);
+      this.group.add(spGroup);
+      // coiled ribbon roll (asymmetric thickness left vs right like a real machine mid-letter!)
+      const rollR = side < 0 ? 2.15 : 1.7;
+      const coil = this._mesh(new THREE.CylinderGeometry(rollR, rollR, 1.15, 36), this.spoolCoilMat, spGroup);
+      coil.position.y = -0.15;
+      // top spoked metallic flange (3 spokes + hub + outer rim)
+      const top = new THREE.Group();
+      top.position.y = 0.5;
+      spGroup.add(top);
+      const rim = this._mesh(new THREE.TorusGeometry(2.58, 0.12, 10, 40), this.mat.trim, top);
+      rim.rotation.x = Math.PI / 2;
+      const lowerRim = this._mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.08, 36), this.mat.darkSteel, spGroup);
+      lowerRim.position.y = -0.78;
+      // dark backdrop disc with cutout look (spokes catch warm light against dark ribbon)
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2;
+        const spoke = this._mesh(new RoundedBoxGeometry(0.46, 0.1, 4.9, 2, 0.03), this.mat.trim, top);
+        spoke.rotation.y = a;
+        // small rivet on each spoke
+        const riv = this._mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.16, 10), this.mat.brass, top);
+        riv.position.set(Math.sin(a) * 1.65, 0.05, Math.cos(a) * 1.65);
+      }
+      // central spindle & knurled brass thumb-nut
+      const hub = this._mesh(new THREE.CylinderGeometry(0.62, 0.68, 0.22, 24), this.mat.trim, top);
+      hub.position.y = 0.04;
+      const nut = this._mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.44, 16), this.mat.chrome, top);
+      nut.position.y = 0.24;
+      this.spools.push({ top, side });
     }
     // the ribbon band: from each spool to the vibrator in front of the print point
     const geo = new THREE.BufferGeometry();
@@ -748,6 +1066,7 @@ export class Machine {
     this.mat.ribbonBand.map = tex;
     this.mat.ribbonBand.needsUpdate = true;
     this.mat.ribbonInk.color.set(colors[0]).multiplyScalar(0.9);
+    if (this.spoolCoilMat) this.spoolCoilMat.color.set(colors[0]).multiplyScalar(0.75);
   }
 
   _layoutRibbon() {
@@ -898,8 +1217,38 @@ export class Machine {
   setTrim(id) { this.trimId = id; this._applyTrim(id); this.ping(); }
   _applyTrim(id) {
     const brass = id === 'brass';
-    this.mat.trim.color.set(brass ? '#c4a26a' : '#d6d1c7');
-    this.mat.trim.roughness = brass ? 0.34 : 0.28;
+    this.mat.trim.color.set(brass ? '#cfa968' : '#dcd7ce');
+    this.mat.trim.roughness = brass ? 0.34 : 0.24;
+    this.mat.trim.metalness = brass ? 0.96 : 1.0;
+    this.mat.trim.needsUpdate = true;
+  }
+
+  setFinish(id) {
+    this.finishId = id === 'gloss' ? 'gloss' : 'crinkle';
+    const crinkle = this.finishId === 'crinkle';
+    const maps = crinkle ? this.crinkleMaps : this.glossMaps;
+    const e = this.mat.enamel;
+    e.normalMap = maps.normal;
+    e.normalScale.set(crinkle ? 0.85 : 0.25, crinkle ? 0.85 : 0.25);
+    e.roughnessMap = maps.rough;
+    e.roughness = crinkle ? 0.72 : 0.38;
+    e.metalness = crinkle ? 0.08 : 0.02;
+    e.clearcoat = crinkle ? 0.26 : 0.88;
+    e.clearcoatRoughness = crinkle ? 0.44 : 0.16;
+    e.needsUpdate = true;
+    const s = this.mat.satin;
+    s.normalMap = maps.normal;
+    s.normalScale.set(crinkle ? 0.34 : 0.12, crinkle ? 0.34 : 0.12);
+    s.roughness = crinkle ? 0.65 : 0.48;
+    s.needsUpdate = true;
+    this.ping();
+  }
+
+  setSpacingLever(spacing) {
+    if (!this.spaceLever) return;
+    const target = spacing === 2 ? -0.45 : spacing === 1.5 ? -0.2 : 0.06;
+    const from = this.spaceLever.rotation.x;
+    this._tween(0.18, t => { this.spaceLever.rotation.x = from + (target - from) * easeOutCubic(t); });
   }
 
   setKeycaps(id) { this.keycapId = id; this._legendAtlas(); this.ping(); }

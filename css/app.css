@@ -319,3 +319,51 @@ body.typing .brand:hover, body.typing .tools:hover, body.typing .status:hover, b
 @media (max-width: 720px) { #exporter { justify-content: flex-start; overflow-y: auto; } }
 .kbd-btn[aria-pressed="true"] { background: rgba(239, 228, 200, .92); color: #2a221c; box-shadow: none; }
 #stage { touch-action: none; }
+
+/* ---------------------------------------------------------------- Platen No. 4: views & archive */
+.wordmark { margin: 0; }
+.wordmark span { font-family: var(--ui-type); font-style: normal; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; opacity: .72; vertical-align: 4px; margin-left: 4px; }
+.welcome h1 small { font-family: var(--ui-type); font-style: normal; font-size: 18px; letter-spacing: .12em; text-transform: uppercase; color: var(--ui-brass-2); vertical-align: 8px; }
+.brand-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.views button { padding: 5px 11px; font-size: 10.5px; letter-spacing: .14em; }
+
+.stamp-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.stamp-pill { border: 1.5px solid rgba(140, 107, 60, .42); background: rgba(255, 255, 255, .36); border-radius: 4px;
+  padding: 5px 9px; font: 700 10.5px/1 var(--ui-type); letter-spacing: .11em; text-transform: uppercase;
+  cursor: pointer; color: var(--sc, var(--ui-ink-2)); transition: background .15s, transform .08s, box-shadow .15s; }
+.stamp-pill:hover { background: rgba(255, 255, 255, .7); transform: rotate(-.8deg); }
+.stamp-pill.on { border-color: var(--sc, var(--ui-ink)); background: var(--sc, var(--ui-ink)); color: #f6efe0; box-shadow: 0 2px 5px rgba(0, 0, 0, .2); }
+
+.arch-input { width: 100%; border: 1px solid rgba(140, 107, 60, .48); background: rgba(255, 252, 244, .75);
+  border-radius: 6px; padding: 8px 10px; font: 12.5px var(--ui-type); color: var(--ui-ink); outline: none; }
+.arch-input:focus { border-color: var(--ui-green); background: #fffdf8; box-shadow: 0 0 0 2px rgba(47, 74, 58, .15); }
+.arch-select { width: 100%; border: 1px solid rgba(140, 107, 60, .48); background: rgba(255, 252, 244, .75);
+  border-radius: 6px; padding: 8px 8px; font: 12.5px var(--ui-type); color: var(--ui-ink); outline: none; cursor: pointer; }
+.arch-search { margin-bottom: 8px; }
+
+.filter-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.fchip { border: 1px solid rgba(140, 107, 60, .38); background: rgba(255, 255, 255, .3); border-radius: 999px;
+  padding: 3px 9px; font-size: 10.5px; letter-spacing: .04em; cursor: pointer; color: var(--ui-ink-2); }
+.fchip:hover { background: rgba(255, 255, 255, .65); color: var(--ui-ink); }
+.fchip.on { background: var(--ui-green); border-color: var(--ui-green); color: #f3ead6; }
+
+.arch-list { display: flex; flex-direction: column; gap: 8px; }
+.arch-card { display: grid; grid-template-columns: 46px 1fr; gap: 10px; align-items: center; padding: 7px 9px;
+  border-radius: 7px; border: 1px solid rgba(120, 90, 50, .26); background: rgba(255, 251, 241, .58);
+  cursor: pointer; transition: background .15s, border-color .15s, transform .1s; }
+.arch-card:hover { background: rgba(255, 252, 245, .92); border-color: var(--ui-brass); transform: translateX(-2px); }
+.arch-card.current { border-color: var(--ui-green); background: rgba(47, 74, 58, .08); box-shadow: inset 3px 0 0 var(--ui-green); }
+.arch-thumb canvas { width: 46px; height: auto; aspect-ratio: 85 / 110; display: block; border-radius: 2px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .24), 0 0 0 1px rgba(0, 0, 0, .06); }
+.arch-meta { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.arch-top { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+.arch-num { font-weight: 700; color: var(--ui-brass-2); letter-spacing: .06em; }
+.arch-badge.stamp { border: 1px solid rgba(143, 31, 25, .6); color: #8f1f19; padding: 1px 4px; border-radius: 2px; font-weight: 700; font-size: 9px; letter-spacing: .08em; }
+.arch-pin { color: #b07f28; font-size: 12px; margin-left: auto; }
+.arch-title { font-size: 12.5px; font-weight: 700; color: var(--ui-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arch-sub { font-size: 10.5px; color: var(--ui-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 720px) {
+  .brand-pills { gap: 5px; }
+  .views button { padding: 4px 8px; font-size: 9.5px; }
+}
